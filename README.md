@@ -19,12 +19,12 @@
 **PCB 3D View**
 | Front | Back |
 |:-:|:-:|
-| <img width="1627" height="929" alt="PCB 3D render - front" src="https://github.com/user-attachments/assets/cf018ec7-f3f7-4ff2-8ce1-af0ce0d6f895" /> | <img width="1627" height="929" alt="PCB 3D render - back" src="https://github.com/user-attachments/assets/648cd7cc-51d7-4447-b1b2-0861efc3335c" /> |
+| <img width="1627" height="929" alt="PCB 3D render - front" src="https://github.com/user-attachments/assets/aac61ec8-7001-48c4-bdcd-3bbafd574772" /> | <img width="1627" height="929" alt="PCB 3D render - back" src="https://github.com/user-attachments/assets/bc846466-5de7-4a79-9d62-b094f2737315" /> |
 
 **PCB Real View**
 | Assembled | Pinout |
 |:-:|:-:|
-| <img width="2560" height="1441" alt="PCB real - assembled" src="https://github.com/user-attachments/assets/2bbfa510-dbc7-4612-8af0-c33b9bfb2ff4" /> | <img width="2560" height="1514" alt="PCB 2D - pinout" src="https://github.com/user-attachments/assets/77fb7926-3bd4-41be-abdf-df7c89b96093" /> |
+| <img width="2560" height="1441" alt="PCB real - assembled" src="https://github.com/user-attachments/assets/04191f4a-2974-465d-b6aa-0999f3ee1c0f" /> | <img width="2560" height="1514" alt="pin_out" src="https://github.com/user-attachments/assets/98509577-a08a-4756-a0ce-cee13f549470" /> |
 
 **Specs:**
 - ESP32-S3 + 1.9" 8-bit parallel display
@@ -394,12 +394,12 @@ Server folder
 **PCB Trên phần mềm**
 | Mặt trước | Mặt sau |
 |:-:|:-:|
-| <img width="1627" height="929" alt="PCB 3D render - front" src="https://github.com/user-attachments/assets/cf018ec7-f3f7-4ff2-8ce1-af0ce0d6f895" /> | <img width="1627" height="929" alt="PCB 3D render - back" src="https://github.com/user-attachments/assets/648cd7cc-51d7-4447-b1b2-0861efc3335c" /> |
+| <img width="1627" height="929" alt="PCB 3D render - front" src="https://github.com/user-attachments/assets/aac61ec8-7001-48c4-bdcd-3bbafd574772" /> | <img width="1627" height="929" alt="PCB 3D render - back" src="https://github.com/user-attachments/assets/bc846466-5de7-4a79-9d62-b094f2737315" /> |
 
 **PCB Thực tế**
 | Board hoàn chỉnh | Sơ đồ chân |
 |:-:|:-:|
-| <img width="2560" height="1441" alt="PCB real - assembled" src="https://github.com/user-attachments/assets/2bbfa510-dbc7-4612-8af0-c33b9bfb2ff4" /> | <img width="2560" height="1514" alt="PCB 2D - pinout" src="https://github.com/user-attachments/assets/77fb7926-3bd4-41be-abdf-df7c89b96093" /> |
+| <img width="2560" height="1441" alt="PCB real - assembled" src="https://github.com/user-attachments/assets/04191f4a-2974-465d-b6aa-0999f3ee1c0f" /> | <img width="2560" height="1514" alt="pin_out" src="https://github.com/user-attachments/assets/98509577-a08a-4756-a0ce-cee13f549470" /> |
 
 **Thông số:**
 - ESP32-S3 + màn hình 1.9" 8-bit song song
