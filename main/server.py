@@ -2325,7 +2325,7 @@ class App:
                 at = start + (end - start) * ease
                 img = render_menu(m, self._toast_now(), at)
             self.anim_at = at
-            self._publish(img, True)
+            self._publish(img)
 
         frame(1)
 
