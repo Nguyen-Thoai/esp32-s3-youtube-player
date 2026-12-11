@@ -125,7 +125,7 @@ pip install -U "yt-dlp[default]" pillow numpy
 
 ## 4. Running the Server
 
-1. Create a folder, e.g. `C:\TDisplay`, and put **`server.py`** in it.
+1. Create a folder, e.g. `C:\Main`, and put **`server.py`** in it.
 2. Open the folder, click the address bar, type `cmd`, press Enter.
 3. Run:
 
@@ -234,8 +234,8 @@ Every time you power on, the screen shows a step-by-step self-test:
 When the connection succeeds, the server window shows:
 
 ```
-[udp] T-Display: 192.168.18.9 ...
-[stream] T-Display kết nối: 192.168.18.9
+[udp] ESP32-S3: 192.168.18.9 ...
+[stream] ESP32-S3 kết nối: 192.168.18.9
 ```
 
 ---
@@ -303,7 +303,7 @@ The page has everything: search, play, add to queue, save favorites, view histor
 | Clear history | Clears the History list |
 | Info | Shows current address and config |
 
-Changing mode or quality takes effect on the next video. Favorites, history, and settings are stored in `tdisplay_data.json` next to `server.py`.
+Changing mode or quality takes effect on the next video. Favorites, history, and settings are stored in `ESP32S3_data.json` next to `server.py`.
 
 ---
 
@@ -327,8 +327,8 @@ Changing mode or quality takes effect on the next video. Favorites, history, and
 Firewall open command (run cmd as Administrator):
 
 ```
-netsh advfirewall firewall add rule name="TDisplay TCP" dir=in action=allow protocol=TCP localport=8080
-netsh advfirewall firewall add rule name="TDisplay UDP" dir=in action=allow protocol=UDP localport=8081-8082
+netsh advfirewall firewall add rule name="ESP32S3 TCP" dir=in action=allow protocol=TCP localport=8080
+netsh advfirewall firewall add rule name="ESP32S3 UDP" dir=in action=allow protocol=UDP localport=8081-8082
 ```
 
 ---
@@ -359,7 +359,7 @@ Server folder
 ├── server.py
 ├── cookies.txt          (optional)
 ├── run.bat              (optional)
-└── tdisplay_data.json   (auto-generated: favorites, history, settings)
+└── ESP32S3_data.json   (auto-generated: favorites, history, settings)
 ```
 
 <div align="center">
@@ -500,7 +500,7 @@ pip install -U "yt-dlp[default]" pillow numpy
 
 ## 4. Chạy server
 
-1. Tạo một thư mục, ví dụ `C:\TDisplay`, và để file **`server.py`** vào đó.
+1. Tạo một thư mục, ví dụ `C:\Main`, và để file **`server.py`** vào đó.
 2. Mở thư mục, bấm vào thanh địa chỉ phía trên, gõ `cmd`, Enter.
 3. Gõ:
 
@@ -609,8 +609,8 @@ Mỗi lần bật, màn hình chạy một bảng kiểm tra từng bước:
 Khi nối thành công, cửa sổ server sẽ hiện:
 
 ```
-[udp] T-Display: 192.168.18.9 ...
-[stream] T-Display kết nối: 192.168.18.9
+[udp] ESP32-S3: 192.168.18.9 ...
+[stream] ESP32-S3 kết nối: 192.168.18.9
 ```
 
 ---
@@ -678,7 +678,7 @@ Trang này có đủ: tìm kiếm, phát, thêm hàng đợi, lưu yêu thích, 
 | Xóa lịch sử xem | Xóa danh sách "Đã xem" |
 | Thông tin | Xem địa chỉ và cấu hình hiện tại |
 
-Đổi chế độ hay chất lượng sẽ có hiệu lực từ video kế tiếp. Yêu thích, lịch sử và cài đặt được lưu trong file `tdisplay_data.json` cạnh `server.py`.
+Đổi chế độ hay chất lượng sẽ có hiệu lực từ video kế tiếp. Yêu thích, lịch sử và cài đặt được lưu trong file `ESP32S3_data.json` cạnh `server.py`.
 
 ---
 
@@ -702,8 +702,8 @@ Trang này có đủ: tìm kiếm, phát, thêm hàng đợi, lưu yêu thích, 
 Lệnh mở cổng firewall (chạy cmd bằng quyền Administrator):
 
 ```
-netsh advfirewall firewall add rule name="TDisplay TCP" dir=in action=allow protocol=TCP localport=8080
-netsh advfirewall firewall add rule name="TDisplay UDP" dir=in action=allow protocol=UDP localport=8081-8082
+netsh advfirewall firewall add rule name="ESP32S3 TCP" dir=in action=allow protocol=TCP localport=8080
+netsh advfirewall firewall add rule name="ESP32S3 UDP" dir=in action=allow protocol=UDP localport=8081-8082
 ```
 
 ---
@@ -734,7 +734,7 @@ Thư mục server
 ├── server.py
 ├── cookies.txt          (tùy chọn)
 ├── run.bat              (tùy chọn)
-└── tdisplay_data.json   (tự tạo: yêu thích, lịch sử, cài đặt)
+└── ESP32S3_data.json   (tự tạo: yêu thích, lịch sử, cài đặt)
 ```
 
 <div align="center">
