@@ -1549,7 +1549,7 @@ static void termFinish() {
   if (!ramOk) {
     while (true) delay(1000);
   }
-  if (tAllOk) termCheck("Ready", chkReady);
+  if (tAllOk) termCheck("Ready - Nguyen Thoai", chkReady);
   else        termCheck("Not Ready - Continue", chkNotReady);
   delay(tAllOk ? 900 : 2500);
   for (int b = 200; b >= 0; b -= 20) { tft.setBrightness(b); delay(15); }
