@@ -1,4 +1,5 @@
 // Buid For ESP32 S3 1.9" Parallel 8 Bit
+// By Nguyen Thoai
 #define LGFX_USE_V1
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -23,6 +24,9 @@ const uint16_t UDP_PORT = 8082;
 const int FRAG = 1200;
 
 #define PIN_POWER_ON 15
+#define PIN_BAT 4
+#define BAT_DIV 2
+#define BAT_EVERY_MS 10000
 #define PIN_ENC_A 11
 #define PIN_ENC_B 12
 #define PIN_ENC_SW 10
@@ -642,7 +646,7 @@ void inputTask(void*) {
         qpush('K');
       } else if (sw.longSent && !sw.vlongSent && now - sw.t0 >= VLONG_PRESS_MS) {
         sw.vlongSent = true;
-        qpush('H');
+        qpush('G');
       }
     }
 
@@ -800,6 +804,14 @@ void audioIn(uint16_t s, uint32_t off, const uint8_t* d, size_t pl) {
 }
 
 uint32_t lastRep = 0;
+uint32_t lastBat = 0;
+volatile bool batNow = true;
+
+uint32_t batteryMv() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(PIN_BAT);
+  return sum / 8 * BAT_DIV;
+}
 volatile bool ctrlUp = false;
 
 int32_t reportMs() {
@@ -821,6 +833,11 @@ void flushKeys() {
   if (active && now - lastRep >= 100) {
     lastRep = now;
     n += snprintf((char*)buf + n, sizeof(buf) - n, "#%u,%d\n", (unsigned)curSess, (int)reportMs());
+  }
+  if (ctrlUp && (batNow || now - lastBat >= BAT_EVERY_MS)) {
+    batNow = false;
+    lastBat = now;
+    n += snprintf((char*)buf + n, sizeof(buf) - n, "!%u\n", (unsigned)batteryMv());
   }
   if (n && client.connected()) client.write(buf, n);
 }
@@ -1082,6 +1099,7 @@ bool connectStream() {
   serverAddr = (uint32_t)client.remoteIP();
   xQueueReset(keyQ);
   mediaReset(0, 0, 0);
+  batNow = true;
   ctrlUp = true;
   return true;
 }
