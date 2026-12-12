@@ -1,4 +1,6 @@
-# Buid For ESP32 S3 1.9" Parallel 8 Bit
+# Buid For ESP32 S3 1.9" Parallel 8 Bit 
+# By Nguyen Thoai
+import importlib.util
 import io
 import json
 import math
@@ -13,26 +15,57 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from itertools import zip_longest
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
+def pip_cmd(pkgs):
+    return f'"{sys.executable}" -m pip install -U {pkgs}'
+
+
+def stop_with(text):
+    print(text)
+    if sys.stdin and sys.stdin.isatty():
+        input("Nhấn Enter để thoát...")
+    sys.exit(1)
+
+
+def require_libs():
+    need = [("yt_dlp", '"yt-dlp[default]"'), ("PIL", "pillow"), ("numpy", "numpy")]
+    lost = [pkg for mod, pkg in need if importlib.util.find_spec(mod) is None]
+    if lost:
+        stop_with("THIẾU THƯ VIỆN BẮT BUỘC, server không chạy được.\n"
+                  f"Cài bằng lệnh sau rồi chạy lại:\n  {pip_cmd(' '.join(lost))}")
+
+
+require_libs()
+
+import numpy as np
+import yt_dlp
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
 try:
-    import numpy as np
-    import yt_dlp
-    from PIL import Image, ImageDraw, ImageFont
-except ImportError as e:
-    sys.exit(f'Thiếu thư viện: {e.name}. Chạy: pip install -U "yt-dlp[default]" pillow numpy')
+    import qrcode
+except ImportError:
+    qrcode = None
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 clock = time.perf_counter
 POPEN_KW = {"creationflags": 0x4000} if sys.platform == "win32" else {}
 THUMB_VER = [0]
+BATT = [None]
 
 PORT = 8080
 BEACON_PORT = 8081
@@ -63,7 +96,7 @@ QUICK_TOPICS = ["nhạc trẻ", "lofi chill", "tin tức hôm nay", "bóng đá"
 DATA_FILE = Path(__file__).with_name("ESP32S3_data.json")
 COOKIES_FILE = Path(__file__).with_name("cookies.txt")
 COOKIES_BROWSER = ""
-PRESETS = [("Thấp", 480, 15, 7), ("Trung bình", 480, 15, 5), ("Cao", 480, 15, 3)]
+PRESETS = [("Thấp", 480, 24, 7), ("Trung bình", 480, 24, 5), ("Cao", 480, 24, 3)]
 KEYMAP = {"n": "d", "p": "u", "N": "r", "P": "l"}
 MAX_FAILS = 3
 RESUME_MIN_DUR = 300
@@ -71,6 +104,14 @@ PREFETCH_BEFORE = 30
 PLAYLIST_MAX = 100
 RELATED_MAX = 25
 NORM = [True]
+SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
+SUGGEST_N = 3
+SKIP_GAP = 0.7
+ACCEL_GAP = 0.09
+ACCEL_MIN_ITEMS = 20
+BATT_CURVE = [(3300, 0), (3600, 10), (3700, 25), (3800, 50), (3900, 65), (4000, 80), (4100, 92), (4180, 100)]
+BATT_USB_MV = 4300
+BATT_MIN_MV = 2500
 NORM_FILTER = "dynaudnorm=f=250:g=15:p=0.9:m=8:r=0.2"
 SLEEP_CHOICES = [0, 15, 30, 60]
 DIM_CHOICES = [0, 1, 5, 10]
@@ -81,7 +122,10 @@ SB_CATS = ["sponsor", "selfpromo", "interaction"]
 SB_MUSIC_CATS = SB_CATS + ["music_offtopic"]
 PIN_FIXED = "1510"
 ANIM_FRAMES = 5
-ANIM_STEP = 0.05
+ANIM_STEP = 0.034
+ANIM_TIME = 0.18
+ANIM_JPEG = True
+ANIM_Q = 85
 PIN_TRIES = 5
 PIN_LOCK = 300
 VIZ_BARS = 8
@@ -93,7 +137,34 @@ VIZ_KEEP = 900
 VIZ_DECAY = 0.72
 FORYOU_SEEDS = 4
 FORYOU_TTL = 600
-WEATHER_LAT, WEATHER_LON, WEATHER_NAME = 9.294, 105.727, "Bạc Liêu"
+CITIES = [
+    ("Tuyên Quang", 21.823, 105.214), ("Lào Cai", 21.705, 104.875), ("Thái Nguyên", 21.594, 105.848),
+    ("Phú Thọ", 21.323, 105.402), ("Bắc Ninh", 21.281, 106.197), ("Hưng Yên", 20.646, 106.051),
+    ("Hải Phòng", 20.845, 106.688), ("Ninh Bình", 20.254, 105.975), ("Quảng Trị", 17.468, 106.622),
+    ("Đà Nẵng", 16.054, 108.202), ("Quảng Ngãi", 15.121, 108.804), ("Gia Lai", 13.783, 109.219),
+    ("Khánh Hòa", 12.239, 109.197), ("Lâm Đồng", 11.940, 108.458), ("Đắk Lắk", 12.667, 108.038),
+    ("TP. Hồ Chí Minh", 10.823, 106.630), ("Đồng Nai", 10.957, 106.843), ("Tây Ninh", 10.536, 106.413),
+    ("Cần Thơ", 10.045, 105.747), ("Vĩnh Long", 10.254, 105.972), ("Đồng Tháp", 10.360, 106.360),
+    ("Cà Mau", 9.177, 105.152), ("An Giang", 10.012, 105.081), ("Hà Nội", 21.028, 105.854),
+    ("Huế", 16.464, 107.591), ("Lai Châu", 22.396, 103.458), ("Điện Biên", 21.386, 103.017),
+    ("Sơn La", 21.328, 103.914), ("Lạng Sơn", 21.854, 106.761), ("Quảng Ninh", 20.951, 107.080),
+    ("Thanh Hóa", 19.807, 105.776), ("Nghệ An", 18.679, 105.681), ("Hà Tĩnh", 18.343, 105.906),
+    ("Cao Bằng", 22.666, 106.258)]
+FORECAST_DAYS = 6
+CLOCK_PAGES = 7
+PAGE_CLOCK, PAGE_WEATHER, PAGE_CALENDAR, PAGE_PC, PG_NEWS, PG_MONEY, PG_PHOTO = range(CLOCK_PAGES)
+RADIO_FILE = Path(__file__).with_name("RADIO_data.json")
+RADIO_TIMEOUT = 20.0
+RADIO_RETRIES = 3
+RADIO_DEFAULT = [
+    ("VOV Thời sự", "https://audio-lss.vov.vn/live/vov1.m3u8"),
+    ("VOV Văn hóa", "https://audio-lss.vov.vn/live/vov2.m3u8"),
+    ("VOV Âm nhạc", "https://audio-lss.vov.vn/live/vov3.m3u8"),
+    ("VOV Sonata", "https://audio-lss.vov.vn/live/sonata.m3u8"),
+    ("VOV Đối ngoại Việt Nam", "https://str.vov.gov.vn/vovlive/vov1vov5Vietnamese.sdp_aac/playlist.m3u8"),
+    ("VOV Giao thông TP.HCM", "https://str.vov.gov.vn/vovlive/vovGTHCM.sdp_aac/playlist.m3u8"),
+    ("VOV Giao thông Hà Nội", "https://str.vov.gov.vn/vovlive/vovGTHN.sdp_aac/playlist.m3u8"),
+    ("VOV Giao thông Mekong", "https://str.vov.gov.vn/vovlive/vovgtMeKong.sdp_aac/playlist.m3u8")]
 WEATHER_TTL = 900
 CLOCK_LEVEL = 45
 CLOCK_IDLE = 300
@@ -102,6 +173,167 @@ WMO_TABLE = [(0, "Trời quang"), (1, "Ít mây"), (2, "Có mây"), (3, "Nhiều
              (57, "Mưa phùn"), (65, "Mưa"), (67, "Mưa lạnh"), (77, "Tuyết"), (82, "Mưa rào"),
              (86, "Tuyết rơi"), (99, "Giông bão")]
 CHANNELS = {}
+
+
+def install_hint(name):
+    if sys.platform == "win32":
+        return {"ffmpeg": "winget install Gyan.FFmpeg", "deno": "winget install DenoLand.Deno"}[name]
+    if sys.platform == "darwin":
+        return f"brew install {name}"
+    return "sudo apt install ffmpeg" if name == "ffmpeg" else "xem https://docs.deno.com/runtime/"
+
+
+def missing_support():
+    out = []
+    if not shutil.which("deno"):
+        out.append(("deno", "một số video có thể không phát được", install_hint("deno")))
+    if importlib.util.find_spec("yt_dlp_ejs") is None:
+        out.append(("yt-dlp-ejs", "một số video có thể không phát được", pip_cmd('"yt-dlp[default]"')))
+    if psutil is None:
+        out.append(("psutil", "không xem được máy tính", pip_cmd("psutil")))
+    if qrcode is None:
+        out.append(("qrcode", "không hiện mã QR", pip_cmd("qrcode")))
+    if not COOKIES_FILE.exists() and not COOKIES_BROWSER:
+        out.append(("cookies.txt", "YouTube có thể đòi đăng nhập", f"đặt file vào {COOKIES_FILE.parent}"))
+    return out
+
+
+MISSING = []
+
+
+LUNAR_TZ = 7.0
+CAN = ["Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ", "Canh", "Tân", "Nhâm", "Quý"]
+CHI = ["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"]
+SOLAR_DAYS = {(1, 1): "Tết Dương lịch", (14, 2): "Valentine", (8, 3): "Quốc tế Phụ nữ",
+              (30, 4): "Giải phóng miền Nam", (1, 5): "Quốc tế Lao động", (1, 6): "Quốc tế Thiếu nhi",
+              (2, 9): "Quốc khánh", (20, 10): "Phụ nữ Việt Nam", (20, 11): "Nhà giáo Việt Nam",
+              (24, 12): "Giáng sinh"}
+LUNAR_DAYS = {(1, 1): "Mùng 1 Tết", (2, 1): "Mùng 2 Tết", (3, 1): "Mùng 3 Tết", (15, 1): "Rằm tháng Giêng",
+              (10, 3): "Giỗ Tổ Hùng Vương", (15, 4): "Phật Đản", (5, 5): "Tết Đoan Ngọ", (15, 7): "Lễ Vu Lan",
+              (15, 8): "Tết Trung Thu", (23, 12): "Ông Công Ông Táo"}
+
+
+def jd_from_date(d, m, y):
+    a = (14 - m) // 12
+    yy, mm = y + 4800 - a, m + 12 * a - 3
+    return d + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045
+
+
+def _new_moon_day(k):
+    t = k / 1236.85
+    t2, t3, dr = t * t, t * t * t, math.pi / 180
+    jd1 = 2415020.75933 + 29.53058868 * k + 0.0001178 * t2 - 0.000000155 * t3
+    jd1 += 0.00033 * math.sin((166.56 + 132.87 * t - 0.009173 * t2) * dr)
+    m = 359.2242 + 29.10535608 * k - 0.0000333 * t2 - 0.00000347 * t3
+    mp = 306.0253 + 385.81691806 * k + 0.0107306 * t2 + 0.00001236 * t3
+    f = 21.2964 + 390.67050646 * k - 0.0016528 * t2 - 0.00000239 * t3
+    s = lambda x: math.sin(x * dr)
+    c = (0.1734 - 0.000393 * t) * s(m) + 0.0021 * s(2 * m) - 0.4068 * s(mp) + 0.0161 * s(2 * mp)
+    c += -0.0004 * s(3 * mp) + 0.0104 * s(2 * f) - 0.0051 * s(m + mp) - 0.0074 * s(m - mp)
+    c += 0.0004 * s(2 * f + m) - 0.0004 * s(2 * f - m) - 0.0006 * s(2 * f + mp)
+    c += 0.0010 * s(2 * f - mp) + 0.0005 * s(2 * mp + m)
+    if t < -11:
+        dt = 0.001 + 0.000839 * t + 0.0002261 * t2 - 0.00000845 * t3 - 0.000000081 * t * t3
+    else:
+        dt = -0.000278 + 0.000265 * t + 0.000262 * t2
+    return int(jd1 + c - dt + 0.5 + LUNAR_TZ / 24)
+
+
+def _sun_sector(jdn):
+    t = (jdn - 2451545.5 - LUNAR_TZ / 24) / 36525
+    t2, dr = t * t, math.pi / 180
+    m = 357.52910 + 35999.05030 * t - 0.0001559 * t2 - 0.00000048 * t * t2
+    l0 = 280.46645 + 36000.76983 * t + 0.0003032 * t2
+    dl = (1.914600 - 0.004817 * t - 0.000014 * t2) * math.sin(dr * m)
+    dl += (0.019993 - 0.000101 * t) * math.sin(dr * 2 * m) + 0.000290 * math.sin(dr * 3 * m)
+    return int(((l0 + dl) % 360) / 30)
+
+
+def _month11(y):
+    k = int((jd_from_date(31, 12, y) - 2415021) / 29.530588853)
+    nm = _new_moon_day(k)
+    return _new_moon_day(k - 1) if _sun_sector(nm) >= 9 else nm
+
+
+def _leap_offset(a11):
+    k = int((a11 - 2415021.076998695) / 29.530588853 + 0.5)
+    i, arc = 1, _sun_sector(_new_moon_day(k + 1))
+    while True:
+        last, i = arc, i + 1
+        arc = _sun_sector(_new_moon_day(k + i))
+        if arc == last or i >= 14:
+            return i - 1
+
+
+@lru_cache(maxsize=2048)
+def solar2lunar(d, m, y):
+    day = jd_from_date(d, m, y)
+    k = int((day - 2415021.076998695) / 29.530588853)
+    start = _new_moon_day(k + 1)
+    if start > day:
+        start = _new_moon_day(k)
+    a11 = b11 = _month11(y)
+    if a11 >= start:
+        ly, a11 = y, _month11(y - 1)
+    else:
+        ly, b11 = y + 1, _month11(y + 1)
+    diff = int((start - a11) / 29)
+    leap, lm = False, diff + 11
+    if b11 - a11 > 365:
+        off = _leap_offset(a11)
+        if diff >= off:
+            lm = diff + 10
+            leap = diff == off
+    if lm > 12:
+        lm -= 12
+    if lm >= 11 and diff < 4:
+        ly -= 1
+    return day - start + 1, lm, ly, leap
+
+
+def holiday_of(d, m, y):
+    ld, lm, _, leap = solar2lunar(d, m, y)
+    if not leap:
+        if (ld, lm) in LUNAR_DAYS:
+            return LUNAR_DAYS[(ld, lm)]
+        if lm == 12 and ld >= 29:
+            nxt = date(y, m, d) + timedelta(days=1)
+            if solar2lunar(nxt.day, nxt.month, nxt.year)[:2] == (1, 1):
+                return "Giao thừa"
+    return SOLAR_DAYS.get((d, m), "")
+
+
+def year_name(ly):
+    return f"{CAN[(ly + 6) % 10]} {CHI[(ly + 8) % 12]}"
+
+
+def is_radio(it):
+    return bool(it) and str(it.get("id", "")).startswith("radio:")
+
+
+def radio_items():
+    if not RADIO_FILE.exists():
+        try:
+            RADIO_FILE.write_text(json.dumps([{"name": n, "url": u} for n, u in RADIO_DEFAULT],
+                                             ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as e:
+            print("[radio]", e)
+    try:
+        data = json.loads(RADIO_FILE.read_text(encoding="utf-8-sig"))
+        stations = [(str(x["name"]), str(x["url"])) for x in data
+                    if str(x["url"]).startswith(("http://", "https://"))]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("[radio] radio.json bị lỗi, dùng danh sách mặc định:", e)
+        stations = RADIO_DEFAULT
+    return [{"id": f"radio:{i}", "title": n, "channel": "Radio trực tiếp", "dur": 0, "url": u}
+            for i, (n, u) in enumerate(stations)]
+
+
+def start_radio(url, rate):
+    hls = ["-http_persistent", "0"] if ".m3u8" in url else []
+    cmd = ["ffmpeg", "-loglevel", "error", "-nostdin", "-user_agent", "Mozilla/5.0",
+           "-rw_timeout", "10000000", *hls, "-i", url] + audio_out_args(rate, True)
+    return None, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **POPEN_KW)
 
 
 def yt_auth_opts():
@@ -213,6 +445,19 @@ def yt_playlist(list_id, vid=None, limit=PLAYLIST_MAX):
 
 
 MIX = {}
+
+
+def fold(s):
+    s = unicodedata.normalize("NFD", str(s).lower().replace("đ", "d"))
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def yt_suggest(q):
+    query = urlencode({"client": "firefox", "ds": "yt", "hl": "vi", "ie": "utf-8", "oe": "utf-8", "q": q})
+    req = urllib.request.Request(f"{SUGGEST_URL}?{query}", headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=4) as r:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    return [str(x) for x in data[1]][:SUGGEST_N]
 
 
 def cache_put(d, key, val, cap):
@@ -405,37 +650,41 @@ def rle16(px):
     n = px.size
     if n == 0:
         return b""
-    ch = np.flatnonzero(px[1:] != px[:-1]) + 1
-    starts = np.concatenate(([0], ch))
-    lens = np.diff(np.concatenate((starts, [n]))).tolist()
-    vals = px[starts].tolist()
-    out = bytearray()
-    lit = []
-    pack = struct.pack
-
-    def flush():
-        i = 0
-        while i < len(lit):
-            c = lit[i:i + 128]
-            out.append(127 + len(c))
-            out.extend(pack("<%dH" % len(c), *c))
-            i += 128
-        lit.clear()
-
-    for ln, v in zip(lens, vals):
-        if ln >= 3:
-            if lit:
-                flush()
-            while ln > 0:
-                c = ln if ln < 128 else 128
-                out.append(c - 1)
-                out.extend(pack("<H", v))
-                ln -= c
-        else:
-            lit.extend([v] * ln)
-    if lit:
-        flush()
-    return bytes(out)
+    starts = np.concatenate(([0], np.flatnonzero(px[1:] != px[:-1]) + 1)).astype(np.int64)
+    lens = np.diff(np.concatenate((starts, [n])))
+    rep = lens >= 3
+    head = rep.copy()
+    head[1:] |= rep[:-1]
+    head[0] = True
+    bi = np.flatnonzero(head)
+    bpx = starts[bi]
+    blen = np.diff(np.concatenate((bpx, [n])))
+    brep = rep[bi]
+    ntok = (blen + 127) // 128
+    tb = np.repeat(np.arange(len(bi)), ntok)
+    first = np.cumsum(ntok) - ntok
+    tk = np.arange(tb.size) - np.repeat(first, ntok)
+    tpx = bpx[tb] + tk * 128
+    tcnt = np.minimum(128, blen[tb] - tk * 128)
+    trep = brep[tb]
+    size = np.where(trep, 3, 1 + 2 * tcnt)
+    toff = np.cumsum(size) - size
+    out = np.empty(int(size.sum()), np.uint8)
+    out[toff] = np.where(trep, tcnt - 1, 127 + tcnt).astype(np.uint8)
+    r = np.flatnonzero(trep)
+    if r.size:
+        v = px[tpx[r]]
+        out[toff[r] + 1] = (v & 0xFF).astype(np.uint8)
+        out[toff[r] + 2] = (v >> 8).astype(np.uint8)
+    lit = np.flatnonzero(~trep)
+    if lit.size:
+        c = tcnt[lit]
+        within = np.arange(int(c.sum())) - np.repeat(np.cumsum(c) - c, c)
+        v = px[np.repeat(tpx[lit], c) + within]
+        dst = np.repeat(toff[lit] + 1, c) + 2 * within
+        out[dst] = (v & 0xFF).astype(np.uint8)
+        out[dst + 1] = (v >> 8).astype(np.uint8)
+    return out.tobytes()
 
 
 def pack_ui(img, fast=False):
@@ -452,6 +701,12 @@ def pack_ui(img, fast=False):
         img.save(b, "JPEG", quality=q, subsampling=0)
         if b.tell() <= MAX_FRAME:
             return b"V", b.getvalue()
+    return b"V", b.getvalue()
+
+
+def pack_anim(img):
+    b = io.BytesIO()
+    img.save(b, "JPEG", quality=ANIM_Q, subsampling=2)
     return b"V", b.getvalue()
 
 
@@ -544,6 +799,10 @@ def icon(cv, name, cx, cy, col):
         cv.line([(cx - 6, cy), (cx + 6, cy)], col, 1)
     elif name == "play":
         cv.poly([(cx - 4, cy - 6), (cx - 4, cy + 6), (cx + 6, cy)], col)
+    elif name == "radio":
+        cv.line([(cx - 4, cy - 3), (cx + 5, cy - 8)], col, 1.5)
+        cv.rr((cx - 7, cy - 3, cx + 7, cy + 7), 2, outline=col, width=2)
+        cv.ell((cx - 4, cy, cx + 1, cy + 5), outline=col, width=1)
     elif name == "note":
         cv.ell((cx - 7, cy + 2, cx - 1, cy + 7), fill=col)
         cv.ell((cx + 2, cy, cx + 8, cy + 5), fill=col)
@@ -569,6 +828,8 @@ MART = {}
 
 
 def get_thumb(vid):
+    if vid.startswith("radio:"):
+        return None
     t = THUMBS.get(vid)
     if t is None:
         if clock() - THUMB_FAIL.get(vid, -100.0) < 60:
@@ -600,6 +861,34 @@ def _fetch_thumb(vid):
         if len(THUMB_FAIL) > 300:
             THUMB_FAIL.clear()
         THUMB_FAIL[vid] = clock()
+
+
+def battery_level(mv):
+    if mv < BATT_MIN_MV:
+        return None
+    if mv >= BATT_USB_MV:
+        return "usb"
+    if mv <= BATT_CURVE[0][0]:
+        return 0
+    for (a, pa), (b, pb) in zip(BATT_CURVE, BATT_CURVE[1:]):
+        if mv <= b:
+            return round(pa + (pb - pa) * (mv - a) / (b - a))
+    return 100
+
+
+def draw_battery(cv, right, y):
+    lv = BATT[0]
+    if lv is None:
+        return
+    f = font(10, True)
+    label = "USB" if lv == "usb" else f"{lv}%"
+    x = right - 22
+    col = WHITE if lv == "usb" or lv > 20 else ACC
+    cv.rr((x, y, x + 18, y + 10), 2, outline=DIM)
+    cv.rr((x + 19, y + 3, x + 21, y + 7), 0, fill=DIM)
+    fill = 14 if lv == "usb" else max(1, round(14 * lv / 100))
+    cv.rr((x + 2, y + 2, x + 2 + fill, y + 8), 1, fill=GOLD if lv == "usb" else col)
+    cv.text((x - 5 - tw(label, f), y - 2), label, f, col)
 
 
 def header(cv, title, right="", logo=False, chev=False):
@@ -638,17 +927,23 @@ def scrollbar(cv, y0, track, first, vis, n):
     cv.rr((W - 5, ty, W - 3, ty + th), 1, fill=(255, 255, 255, 140))
 
 
-def pin_header(img, title, right, chev):
+@lru_cache(maxsize=64)
+def header_strip(title, right, chev):
     top = Canvas()
     header(top, title, right, chev=chev)
-    img.paste(top.done().crop((0, 0, W, 29)), (0, 0))
+    return top.done().crop((0, 0, W, 29))
+
+
+def pin_header(img, title, right, chev):
+    img.paste(header_strip(title, right, chev), (0, 0))
     return img
 
 
 def render_list(m, toast="", pos=None):
     cv = Canvas()
     n = len(m.entries)
-    header(cv, m.title, f"{m.idx + 1}/{n}" if n else "", chev=m.chev)
+    right = "Xoay để đổi · OK xong" if m.editing else f"{m.idx + 1}/{n}" if n else ""
+    header(cv, m.title, right, chev=m.chev)
     vis, rh, y0 = 5, 27, 31
     at = m.idx if pos is None else pos
     first = max(0, min(at - vis // 2, n - vis))
@@ -675,7 +970,8 @@ def render_list(m, toast="", pos=None):
             sw = tw(sub, fs)
             if e.adj:
                 px = W - 16 - sw - 22
-                cv.rr((px, y + 3, W - 14, y + 21), 9, fill=(255, 69, 58, 110) if sel else (255, 255, 255, 18))
+                cv.rr((px, y + 3, W - 14, y + 21), 9, fill=ACC if sel and m.editing else (255, 69, 58, 110) if sel else (255, 255, 255, 18),
+                      outline=GOLD if sel and m.editing else None)
                 cv.line([(px + 8, y + 8), (px + 5, y + 12), (px + 8, y + 16)], WHITE if sel else DIM, 1.5)
                 cv.line([(W - 22, y + 8), (W - 19, y + 12), (W - 22, y + 16)], WHITE if sel else DIM, 1.5)
                 cv.text((px + 13, y + 4), sub, fs, WHITE)
@@ -752,6 +1048,7 @@ def grid_cell(i, n, cols=4):
 def render_grid(m, toast="", pos=None, pop=0.0):
     cv = Canvas()
     header(cv, m.title, "", logo=True)
+    draw_battery(cv, W - 8, 8)
     n = len(m.entries)
     cols, tw_, th_, gap, y0 = 4, 75, 66, 4, 31
     rows = (n + cols - 1) // cols
@@ -811,28 +1108,64 @@ def render_menu(m, toast="", pos=None):
 
 def render_keyboard(kb):
     cv = Canvas()
-    header(cv, kb.title, "OK gõ · giữ OK xong", chev=True)
-    cv.rr((6, 31, W - 6, 51), 7, fill=PANEL, outline=LINE)
-    f, txt = font(14), kb.text
+    header(cv, kb.title, "OK gõ · giữ OK tìm", chev=True)
+    cv.rr((6, 28, W - 6, 46), 6, fill=PANEL, outline=LINE)
+    f, txt = font(13), kb.text
     while txt and tw(txt, f) > W - 36:
         txt = txt[1:]
-    cv.text((14, 32), txt, f, WHITE)
+    cv.text((14, 29), txt, f, WHITE)
     cx = 15 + tw(txt, f)
-    cv.line([(cx, 35), (cx, 48)], ACC, 2)
-    nrows, kw, kh, y0 = len(kb.ROWS), W / 10, 23, 56
-    fk = font(14, True)
+    cv.line([(cx, 31), (cx, 43)], ACC, 2)
+    fs, sw = font(11), (W - 8) / SUGGEST_N
+    for c, s in enumerate(kb.sug):
+        x, on = 4 + c * sw, kb.r == kb.SUG and kb.c == c
+        cv.rr((x + 1, 49, x + sw - 2, 66), 8, fill=ACC if on else PANEL, outline=LINE)
+        label = fit(s, fs, sw - 12)
+        cv.text((x + (sw - tw(label, fs)) / 2, 50), label, fs, WHITE if on else (205, 211, 226))
+    nrows, kw, kh, y0 = len(kb.ROWS), W / 10, 20, 69
+    fk = font(13, True)
     for r, row in enumerate(kb.ROWS):
         for c, ch in enumerate(row):
             x, y = c * kw, y0 + r * kh
             on = kb.r == r and kb.c == c
-            cv.rr((x + 2, y + 1, x + kw - 2, y + kh - 2), 6, fill=ACC if on else SEL)
-            cv.text((x + (kw - tw(ch, fk)) / 2, y + 2), ch, fk, WHITE)
-    fw, y = W / 4, y0 + nrows * kh + 2
-    ff = font(13, True)
+            cv.rr((x + 2, y + 1, x + kw - 2, y + kh - 2), 5, fill=ACC if on else SEL)
+            cv.text((x + (kw - tw(ch, fk)) / 2, y + 1), ch, fk, WHITE)
+    fw, y = W / 4, y0 + nrows * kh + 1
+    ff = font(12, True)
     for c, (label, _) in enumerate(kb.FUNC):
         x, on = c * fw, kb.r == nrows and kb.c == c
-        cv.rr((x + 2, y, x + fw - 2, y + 19), 6, fill=ACC if on else PANEL)
+        cv.rr((x + 2, y, x + fw - 2, y + 18), 5, fill=ACC if on else PANEL)
         cv.text((x + (fw - tw(label, ff)) / 2, y + 1), label, ff, WHITE)
+    return cv.done()
+
+
+def render_web(url, pin):
+    cv = Canvas()
+    cv.rr((0, 0, W, 3), 0, fill=ACC)
+    f1, f2, f3 = font(15, True), font(12), font(11)
+    x = 12
+    if qrcode:
+        qr = qrcode.QRCode(border=2, box_size=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(f"{url}/#p={pin}" if pin else url)
+        qr.make(fit=True)
+        m = qr.get_matrix()
+        n = len(m)
+        scale = max(1, 146 // n)
+        small = Image.new("L", (n, n), 255)
+        small.putdata([0 if v else 255 for row in m for v in row])
+        side = n * scale
+        cv.paste(small.resize((side, side), Image.NEAREST).convert("RGB"), (10, (H - side) // 2))
+        x = 10 + side + 12
+    maxw = W - x - 8
+    cv.text((x, 16), fit("Quét để mở" if qrcode else "Điều khiển web", f1, maxw), f1, WHITE)
+    y = 46
+    for part in (url.replace("http://", ""), f"Mã PIN: {pin}" if pin else ""):
+        if part:
+            cv.text((x, y), fit(part, f2, maxw), f2, (220, 225, 238))
+            y += 20
+    if not qrcode:
+        cv.text((x, y + 6), fit("Cài qrcode để hiện mã QR", f3, maxw), f3, GOLD)
+    cv.text((x, H - 24), fit("Bấm núm để quay lại", f3, maxw), f3, DIM)
     return cv.done()
 
 
@@ -873,7 +1206,8 @@ def render_loading(item, music=False):
     blk = 19 + 4 + body_h + ((4 + 14) if ch else 0)
     y = ty + (th_ - blk) // 2
 
-    cv.text((x, y - 3), "Đang tải nhạc…" if music else "Đang tải video…", f1, WHITE)
+    head = "Đang mở đài…" if is_radio(item) else "Đang tải nhạc…" if music else "Đang tải video…"
+    cv.text((x, y - 3), head, f1, WHITE)
     y += 19 + 4
     for l in lines:
         cv.text((x, y - 2), l, f2, (225, 229, 240))
@@ -881,7 +1215,7 @@ def render_loading(item, music=False):
     if ch:
         cv.text((x, y + 3), fit(ch, f3, maxw), f3, DIM)
 
-    hint = "Bấm Trái để hủy"
+    hint = "Bấm núm để hủy"
     cv.text(((W - tw(hint, f3)) / 2, H - 20), hint, f3, DIM)
     return cv.done()
 
@@ -948,6 +1282,7 @@ def render_music(item, pos, paused, preview, volume, note="", buffering=False, b
     else:
         status = "ĐANG ĐỆM…" if buffering else ("TẠM DỪNG" if paused else "ĐANG PHÁT")
         cv.text((x, ay - 2), status, f0, GOLD if (paused or buffering) else ACC)
+        draw_battery(cv, W - 10, ay - 1)
     y = ay + 13
     for l in wrap(item.get("title", ""), f1, maxw, 2):
         cv.text((x, y), l, f1, WHITE)
@@ -964,12 +1299,13 @@ def render_music(item, pos, paused, preview, volume, note="", buffering=False, b
         cv.rr((bx, vy + 10 - hgt, bx + 3, vy + 10), 1, fill=ACC if bars else LINE)
     dur = item.get("dur") or 0
     by, bx0, bx1 = 136, 12, W - 12
-    cv.rr((bx0, by - 2, bx1, by + 2), 2, fill=(70, 78, 104))
+    live = is_radio(item)
+    cv.rr((bx0, by - 2, bx1, by + 2), 2, fill=ACC if live else (70, 78, 104))
     if dur:
         px = max(bx0 + 3, bx0 + (bx1 - bx0) * min(1.0, pos / dur))
         cv.rr((bx0, by - 2, px, by + 2), 2, fill=ACC)
         cv.ell((px - 5, by - 5, px + 5, by + 5), fill=WHITE)
-    tot = fmt_time(dur) if dur else "--:--"
+    tot = "TRỰC TIẾP" if live else fmt_time(dur) if dur else "--:--"
     cv.text((bx0, by + 7), fmt_time(pos), f2, GOLD if preview else WHITE)
     cv.text((bx1 - tw(tot, f2), by + 7), tot, f2, (205, 211, 226))
     cx, cy = W / 2, by + 20
@@ -1084,18 +1420,22 @@ def yt_channel(url, limit=PLAYLIST_MAX):
                     "dur": int(e.get("duration") or 0)})
     return out
 
-def fetch_weather():
-    q = urlencode({"latitude": WEATHER_LAT, "longitude": WEATHER_LON,
+def fetch_weather(city):
+    _, lat, lon = CITIES[city]
+    q = urlencode({"latitude": lat, "longitude": lon,
                    "current": "temperature_2m,weather_code",
-                   "daily": "temperature_2m_max,temperature_2m_min",
-                   "timezone": "auto", "forecast_days": 1})
+                   "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                   "timezone": "auto", "forecast_days": FORECAST_DAYS})
     req = urllib.request.Request(f"https://api.open-meteo.com/v1/forecast?{q}",
                                  headers={"User-Agent": "ESP32S3-youtube"})
     with urllib.request.urlopen(req, timeout=8) as r:
         d = json.loads(r.read())
     cur, day = d["current"], d["daily"]
+    days = [{"date": d, "code": int(c), "hi": hi, "lo": lo, "rain": r}
+            for d, c, hi, lo, r in zip(day["time"], day["weather_code"], day["temperature_2m_max"],
+                                       day["temperature_2m_min"], day["precipitation_probability_max"])]
     return {"t": cur["temperature_2m"], "code": int(cur["weather_code"]),
-            "lo": day["temperature_2m_min"][0], "hi": day["temperature_2m_max"][0]}
+            "lo": days[0]["lo"], "hi": days[0]["hi"], "days": days}
 
 def wmo_text(code):
     for top, text in WMO_TABLE:
@@ -1120,24 +1460,131 @@ def weather_icon(cv, code, cx, cy):
         for k in (-6, 0, 6):
             cv.line([(cx + k, cy + 11), (cx + k - 2, cy + 16)], (90, 160, 255), 2)
 
-def render_clock(t, w):
+def page_dots(cv, page):
+    for i in range(CLOCK_PAGES):
+        x = W / 2 + (i - (CLOCK_PAGES - 1) / 2) * 11
+        cv.ell((x - 2.5, 162, x + 2.5, 167), fill=WHITE if i == page else LINE)
+
+
+def centered(cv, y, text, f, fill):
+    cv.text(((W - tw(text, f)) / 2, y), text, f, fill)
+
+
+def render_clock(t, w, city):
     cv = Canvas()
     cv.rr((0, 0, W, 3), 0, fill=ACC)
-    ft, fd, fb, fm, fs = font(60, True), font(15), font(24, True), font(14), font(12)
-    s = f"{t.tm_hour:02d}:{t.tm_min:02d}"
-    cv.text(((W - tw(s, ft)) / 2, 4), s, ft, WHITE)
-    d = f"{WEEKDAYS[t.tm_wday]}, {t.tm_mday:02d}/{t.tm_mon:02d}/{t.tm_year}"
-    cv.text(((W - tw(d, fd)) / 2, 70), d, fd, (205, 211, 226))
-    cv.rr((20, 98, W - 20, 98), 0, fill=LINE)
+    ft, fd, fb, fm, fs = font(56, True), font(14), font(24, True), font(14), font(12)
+    draw_battery(cv, W - 8, 9)
+    centered(cv, 3, f"{t.tm_hour:02d}:{t.tm_min:02d}", ft, WHITE)
+    centered(cv, 66, f"{WEEKDAYS[t.tm_wday]}, {t.tm_mday:02d}/{t.tm_mon:02d}/{t.tm_year}", fd, (205, 211, 226))
+    ld, lm, ly, leap = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
+    lunar = f"Âm lịch {ld}/{lm}{' nhuận' if leap else ''} {year_name(ly)}"
+    special = holiday_of(t.tm_mday, t.tm_mon, t.tm_year) or ("Mùng 1" if ld == 1 else "Rằm" if ld == 15 else "")
+    centered(cv, 85, fit(f"{lunar} · {special}" if special else lunar, fs, W - 16), fs, GOLD)
+    cv.rr((20, 105, W - 20, 105), 0, fill=LINE)
     if w:
-        weather_icon(cv, w["code"], 38, 126)
+        weather_icon(cv, w["code"], 38, 128)
         tt = f"{round(w['t'])}°C"
-        cv.text((72, 104), tt, fb, WHITE)
-        cv.text((72 + tw(tt, fb) + 10, 111), wmo_text(w["code"]), fm, DIM)
-        cv.text((72, 140), f"{WEATHER_NAME}  ·  {round(w['lo'])}° – {round(w['hi'])}°", fs, DIM)
+        cv.text((72, 108), tt, fb, WHITE)
+        cv.text((72 + tw(tt, fb) + 10, 115), wmo_text(w["code"]), fm, DIM)
+        cv.text((72, 140), f"{CITIES[city][0]}  ·  {round(w['lo'])}° – {round(w['hi'])}°", fs, DIM)
     else:
-        msg = f"{WEATHER_NAME} · đang lấy thời tiết…"
-        cv.text(((W - tw(msg, fm)) / 2, 122), msg, fm, DIM)
+        centered(cv, 124, f"{CITIES[city][0]} · đang lấy thời tiết…", fm, DIM)
+    page_dots(cv, PAGE_CLOCK)
+    return cv.done()
+
+
+def render_forecast(w, city):
+    cv = Canvas()
+    header(cv, f"Thời tiết {CITIES[city][0]}")
+    fm, fb, fs = font(12, True), font(14, True), font(11)
+    days = (w or {}).get("days") or []
+    if not days:
+        centered(cv, 82, "Đang lấy dự báo…", font(14), DIM)
+    cw = W / FORECAST_DAYS
+    for i, d in enumerate(days[:FORECAST_DAYS]):
+        y, m, day = map(int, d["date"].split("-"))
+        cx = cw * i + cw / 2
+        name = "Nay" if i == 0 else ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][date(y, m, day).weekday()]
+        if i == 0:
+            cv.rr((cw * i + 2, 30, cw * (i + 1) - 2, 156), 8, fill=PANEL)
+
+        def mid(yy, s, f, fill):
+            cv.text((cx - tw(s, f) / 2, yy), s, f, fill)
+        mid(33, name, fm, WHITE)
+        mid(48, f"{day}/{m}", fs, DIM)
+        weather_icon(cv, d["code"], cx, 82)
+        mid(104, f"{round(d['hi'])}°", fb, WHITE)
+        mid(122, f"{round(d['lo'])}°", fm, DIM)
+        if d.get("rain") is not None:
+            mid(139, f"{round(d['rain'])}%", fs, (90, 160, 255))
+    page_dots(cv, PAGE_WEATHER)
+    return cv.done()
+
+
+def render_calendar(t, offset):
+    cv = Canvas()
+    year, month = divmod(t.tm_year * 12 + t.tm_mon - 1 + offset, 12)
+    month += 1
+    first = date(year, month, 1)
+    count = (date(year + month // 12, month % 12 + 1, 1) - first).days
+    ft, fh, fd, fl = font(13, True), font(10, True), font(12, True), font(8)
+    centered(cv, 1, f"Tháng {month}/{year}", ft, WHITE)
+    cw = W / 7
+    for i, name in enumerate(["T2", "T3", "T4", "T5", "T6", "T7", "CN"]):
+        cv.text((cw * i + (cw - tw(name, fh)) / 2, 19), name, fh, ACC if i == 6 else DIM)
+    note = ""
+    for day in range(1, count + 1):
+        row, col = divmod(first.weekday() + day - 1, 7)
+        x, y = cw * col, 31 + row * 19
+        ld, lm, _, _ = solar2lunar(day, month, year)
+        hol = holiday_of(day, month, year)
+        today = offset == 0 and day == t.tm_mday
+        if today:
+            cv.rr((x + 2, y, x + cw - 2, y + 18), 5, fill=SEL, outline=ACC)
+            note = hol
+        cv.text((x + 8, y + 1), str(day), fd, ACC if hol else WHITE)
+        lunar = f"{ld}/{lm}" if ld == 1 else str(ld)
+        cv.text((x + cw - 5 - tw(lunar, fl), y + 6), lunar, fl, GOLD if ld in (1, 15) else DIM)
+    if offset:
+        note = "Nhấn + xoay để đổi tháng"
+    else:
+        ld, lm, ly, _ = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
+        note = note or f"Hôm nay âm lịch {ld}/{lm} {year_name(ly)}"
+    centered(cv, 146, fit(note, fh, W - 16), fh, GOLD)
+    page_dots(cv, PAGE_CALENDAR)
+    return cv.done()
+
+
+def fmt_rate(v):
+    return f"{v / 1048576:.1f} MB/s" if v >= 1048576 else f"{v / 1024:.0f} KB/s"
+
+
+def render_pc(st, hist):
+    cv = Canvas()
+    header(cv, "Máy tính", socket.gethostname()[:18])
+    fm, fs = font(12, True), font(11)
+    if psutil is None:
+        centered(cv, 70, "Chưa cài psutil", font(15, True), GOLD)
+        centered(cv, 95, "Xem cách cài trên máy tính hoặc web", fs, DIM)
+    elif not st:
+        centered(cv, 82, "Đang đo…", font(14), DIM)
+    else:
+        rows = [("CPU", st["cpu"], f"{st['cpu']:.0f}%"), ("RAM", st["ram"], f"{st['used']:.1f}/{st['total']:.1f} GB"),
+                ("Ổ đĩa", st["disk"], f"{st['disk']:.0f}%")]
+        for i, (name, pct, label) in enumerate(rows):
+            y = 32 + i * 19
+            cv.text((10, y), name, fm, WHITE)
+            cv.rr((58, y + 4, 222, y + 11), 3, fill=PANEL)
+            cv.rr((58, y + 4, 58 + max(4, 164 * min(100, pct) / 100), y + 11), 3, fill=ACC if pct >= 85 else GOLD)
+            cv.text((W - 10 - tw(label, fs), y + 1), label, fs, (220, 225, 238))
+        cv.text((10, 91), f"Tải về {fmt_rate(st['down'])}   Gửi đi {fmt_rate(st['up'])}", fs, DIM)
+        cv.rr((10, 108, W - 10, 156), 6, fill=PANEL)
+        pts = [(W - 14 - (len(hist) - 1 - i) * 5, 152 - 40 * v / 100) for i, v in enumerate(hist)]
+        if len(pts) > 1:
+            cv.line(pts, ACC, 1.5)
+        cv.text((15, 110), "CPU 1 phút", font(9), DIM)
+    page_dots(cv, PAGE_PC)
     return cv.done()
 
 
@@ -1145,7 +1592,7 @@ class Store:
     def __init__(self, path):
         self.path = path
         self.d = {"fav": [], "history": [], "searches": [], "bright": 205,
-                  "preset": 1, "seek": 30, "autonext": True, "volume": 50,
+                  "preset": 1, "seek": 10, "autonext": True, "volume": 80,
                   "mode": "video", "resume": {}, "related": True,
                   "norm": True, "repeat": "off", "shuffle": False, "queue": [], "dim": 1,
                   "pin_on": True, "pin": "", "token": "", "sponsor": True, "anim": True,
@@ -1561,6 +2008,7 @@ class Menu:
     def __init__(self, title, build, kind="text", chev=True):
         self.title, self.build, self.kind, self.chev = title, build, kind, chev
         self.entries, self.idx = [], 0
+        self.editing = False
         self.refresh()
 
     def refresh(self):
@@ -1576,41 +2024,53 @@ class Menu:
 
 class Keyboard:
     ROWS = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl-"), list("zxcvbnm.,'")]
+    SUG = len(ROWS) + 1
 
     def __init__(self, title="Tìm kiếm", cb=None, ok="Tìm"):
         self.text, self.r, self.c = "", 1, 0
         self.title, self.cb = title, cb
+        self.sug = []
         self.FUNC = [("Cách", "SPACE"), ("Xóa", "DEL"), (ok, "OK"), ("Hủy", "ESC")]
 
+    def width(self, r):
+        if r == self.SUG:
+            return len(self.sug)
+        return len(self.FUNC) if r == len(self.ROWS) else 10
+
     def move(self, dr, dc):
-        last = len(self.ROWS)
         if dr:
-            old = self.r
-            self.r = (self.r + dr) % (last + 1)
-            if old == last and self.r != last:
-                self.c = min(9, self.c * 10 // 4 + 1)
-            elif self.r == last and old != last:
-                self.c = self.c * 4 // 10
+            old, total = self.r, self.SUG + 1
+            col = (self.c + 0.5) / max(1, self.width(old))
+            self.r = (self.r + dr) % total
+            if self.r == self.SUG and not self.sug:
+                self.r = (self.r + dr) % total
+            self.c = min(self.width(self.r) - 1, int(col * self.width(self.r)))
         if dc:
-            n = 4 if self.r == last else 10
-            self.c = (self.c + dc) % n
+            self.c = (self.c + dc) % max(1, self.width(self.r))
 
     def step(self, d):
-        last = len(self.ROWS)
-        i = (self.r * 10 + self.c) if self.r < last else (last * 10 + self.c)
-        total = last * 10 + len(self.FUNC)
-        i = (i + d) % total
-        if i >= last * 10:
-            self.r, self.c = last, i - last * 10
-        else:
-            self.r, self.c = divmod(i, 10)
+        cells = [(r, c) for r in range(self.SUG + 1) for c in range(self.width(r))]
+        i = cells.index((self.r, self.c)) if (self.r, self.c) in cells else 0
+        self.r, self.c = cells[(i + d) % len(cells)]
+
+    def set_suggestions(self, items):
+        self.sug = list(items)[:SUGGEST_N]
+        if self.r == self.SUG:
+            if not self.sug:
+                self.r, self.c = 1, 0
+            else:
+                self.c = min(self.c, len(self.sug) - 1)
 
     def add(self, ch):
         if len(self.text) < 60:
             self.text += ch
 
     def press(self):
-        if self.r == len(self.ROWS):
+        if self.r == self.SUG:
+            if self.c < len(self.sug):
+                self.text = self.sug[self.c]
+                return "OK"
+        elif self.r == len(self.ROWS):
             code = self.FUNC[self.c][1]
             if code == "SPACE":
                 self.add(" ")
@@ -1742,6 +2202,15 @@ class App:
         self.kb = None
         self.view = "menu"
         self.pm = None
+        self.bg = False
+        self.skip_at = 0.0
+        self.kbd_sent_at = -100.0
+        self.turn_at, self.turn_key, self.turn_streak = 0.0, "", 0
+        self.sug_timer = None
+        self.batt_mv = 0
+        self.page, self.month_off = PAGE_CLOCK, 0
+        self.pc_stats, self.pc_hist, self.pc_net = None, deque(maxlen=60), None
+        self.sug_cache = {}
         self.web_url = ""
         self.thumb_pending = False
         self.rcache = {}
@@ -1768,6 +2237,9 @@ class App:
         self.segments, self.seg_done, self.seg_vid = [], set(), None
         self.pin_fails = {}
         self.anim_gen, self.anim_menu, self.anim_at = 0, None, None
+        self.anim_from, self.anim_t0 = None, 0.0
+        self.anim_ev = threading.Event()
+        threading.Thread(target=self._anim_loop, daemon=True).start()
         if not self.store.d.get("pin") or not self.store.d.get("token"):
             self.store.d["pin"] = f"{secrets.randbelow(10000):04d}"
             self.store.d["token"] = secrets.token_hex(16)
@@ -1791,7 +2263,7 @@ class App:
         return self.toast_text if clock() < self.toast_until else ""
 
     def _menu_pack(self, m, toast):
-        sig = (m.title, m.idx, m.kind, toast, THUMB_VER[0],
+        sig = (m.title, m.idx, m.editing, m.kind, toast, THUMB_VER[0], BATT[0],
                tuple((e.label, e.sub, e.fav, e.icon) for e in m.entries))
         hit = self.rcache.get(sig)
         if hit:
@@ -1849,7 +2321,7 @@ class App:
     def _thumbs_now(self):
         with self.lock:
             self.thumb_pending = False
-            if self.view == "menu":
+            if self.view == "menu" and self.anim_at is None:
                 self._show_menu()
             elif self.view == "loading" and self.loading_item:
                 self._publish(render_loading(self.loading_item, self.music))
@@ -1858,6 +2330,13 @@ class App:
         with self.lock:
             self.view = "msg"
             self._publish(render_message(title, text, hint=hint))
+
+    def show_missing(self):
+        if not MISSING:
+            return
+        lines = "\n".join(f"• {name}: {why}" if len(MISSING) < 3 else f"• {name}" for name, why, _ in MISSING)
+        self.show_message("Thiếu file hỗ trợ", f"{lines}\nXem cách cài trên máy tính hoặc web.",
+                          hint="Bấm nút bất kỳ để tiếp tục")
 
     def _repush(self):
         self.disp.ctrl(b"W")
@@ -1869,6 +2348,46 @@ class App:
             self.viz_buf.clear()
         self.viz_state = [0.0] * VIZ_BARS
         return self.msess
+
+    def on_batt(self, mv):
+        with self.lock:
+            prev = self.batt_mv
+            if prev and abs(mv - prev) < 250:
+                mv = round(prev * 0.7 + mv * 0.3)
+            self.batt_mv = mv
+            lv, old = battery_level(mv), BATT[0]
+            if isinstance(lv, int) and isinstance(old, int) and abs(lv - old) < 2:
+                return
+            if lv == old:
+                return
+            BATT[0] = lv
+            if self.view == "clock" or (self.view == "menu" and self.anim_at is None):
+                self._render_current()
+
+    def set_mode(self, mode):
+        with self.lock:
+            if mode not in ("video", "music"):
+                return
+            if self.cur and self.music != (mode == "music"):
+                self.switch_mode()
+            else:
+                self.store.d["mode"] = mode
+                self.store.save()
+                self._render_current()
+
+    def set_sleep(self, minutes):
+        with self.lock:
+            if minutes not in SLEEP_CHOICES:
+                return
+            self.sleep_min = minutes
+            self.sleep_at = clock() + minutes * 60 if minutes else 0.0
+            self._render_current()
+
+    def clear_history(self):
+        with self.lock:
+            self.store.d["history"] = []
+            self.store.save()
+            self._render_current()
 
     def viz_feed(self, sess, off, data):
         if not self.music or sess != self.msess or not self.store.d.get("viz", True):
@@ -1892,6 +2411,9 @@ class App:
         pcm = pcm[:len(pcm) & ~1]
         return spectrum(pcm, MUSIC_RATE) if pcm else None
 
+    def _audible(self):
+        return self.cur is not None and (self.bg or self.view in ("player", "pmenu"))
+
     def dev_ms_for(self, sess):
         return self.dev_ms if self.msess == sess else 0
 
@@ -1901,7 +2423,7 @@ class App:
         self.acked = sess
         self.dev_ms = ms
         with self.lock:
-            if self.cur is not None and self.view in ("player", "pmenu"):
+            if self._audible():
                 self.pos = self.ms_start + ms / 1000.0
                 if ms > 2000:
                     self.fail_streak = 0
@@ -1911,13 +2433,13 @@ class App:
                 self._maybe_prefetch_next()
                 self._maybe_skip_segment()
 
-    def _remember(self):
+    def _remember(self, force=False):
         with self.lock:
             c = self.cur
-            if not c or not self.shown or self.view not in ("player", "pmenu"):
+            if not c or is_radio(c) or not self.shown or not self._audible():
                 return
             dur, pos = c.get("dur") or 0, self.pos
-            if dur < RESUME_MIN_DUR or pos <= 30:
+            if (not force and dur < RESUME_MIN_DUR) or pos <= (10 if force else 30):
                 return
             saved = dict(self.store.d.get("resume") or {})
             saved.pop(c["id"], None)
@@ -1993,18 +2515,23 @@ class App:
                 self.show_message("Hẹn giờ tắt", "Đã dừng phát.")
                 self.active_at = now - 3600
                 self.idle_at = now
-            watching = self.view in ("player", "loading") and not self.paused
+            watching = (self.bg or self.view in ("player", "loading")) and not self.paused
             if watching:
-                self.active_at = now
                 self.idle_at = now
+                if not self.music and not self.bg:
+                    self.active_at = now
             elif self.view != "clock" and now - self.idle_at >= CLOCK_IDLE:
                 if self.cur:
+                    self._remember(force=True)
                     self.stop()
                 self.kb = None
                 self.open_clock()
+            if self.view == "clock" and self.page == PAGE_PC:
+                self.active_at = now
+                self._sample_pc()
             mins = self.store.d.get("dim", 1)
             self.disp.set_dim(bool(mins) and now - self.active_at >= mins * 60)
-            self.disp.set_night(self.view == "clock")
+            self.disp.set_night(self.view == "clock" and self.page == PAGE_CLOCK)
             if self.view == "clock":
                 self._clock_refresh()
             self.sync_queue()
@@ -2080,7 +2607,7 @@ class App:
             now = clock()
             if self.standby:
                 self.sync_queue()
-                return
+                return "standby"
             count, since = self.pin_fails.get(ip, (0, now))
             if now - since > PIN_LOCK:
                 count, since = 0, now
@@ -2109,7 +2636,7 @@ class App:
 
     def _maybe_skip_segment(self):
         c = self.cur
-        if (not c or c["id"] != self.seg_vid or self.view != "player" or self.paused
+        if (not c or c["id"] != self.seg_vid or not (self.bg or self.view == "player") or self.paused
                 or self.seek_target is not None or not self.store.d.get("sponsor", True)):
             return
         for a, b in self.segments:
@@ -2120,7 +2647,7 @@ class App:
 
     def _skip_segment(self, gen, end):
         with self.lock:
-            if gen != self.gen or not self.cur or self.view != "player":
+            if gen != self.gen or not self.cur or not (self.bg or self.view == "player"):
                 return
             dur = self.cur.get("dur") or 0
             if dur and end >= dur - 5:
@@ -2154,7 +2681,12 @@ class App:
             cur, view, pos = self.cur, self.view, self.pos
         if not cur:
             return
-        if view in ("player", "pmenu"):
+        if is_radio(cur):
+            with self.lock:
+                if cur is self.cur and (self.bg or self.view in ("player", "pmenu", "loading")):
+                    self.play(cur, quiet=self.bg)
+            return
+        if self.bg or view in ("player", "pmenu"):
             self.seek(to=pos)
         elif view == "loading":
             self.play(cur, start=pos)
@@ -2214,7 +2746,7 @@ class App:
                     bars = [min(1.0, v) for v in self.viz_state]
                     bkey = tuple(int(b * 13) for b in bars)
                 key = ("m", cur["id"], int(pos), paused, preview, cur.get("dur") or 0, cur.get("title"),
-                       cur.get("channel"), THUMB_VER[0], self.disp.volume, note, buffering, bkey)
+                       cur.get("channel"), THUMB_VER[0], self.disp.volume, note, buffering, bkey, BATT[0])
                 if key == self.hud_key:
                     return
                 self.hud_key = key
@@ -2252,16 +2784,67 @@ class App:
 
     def go_home(self):
         with self.lock:
-            self.stop()
+            if self.bg:
+                self.token += 1
+            else:
+                self.stop()
             self.kb = None
+            self.view = "menu"
             self.stack = self.stack[:1]
             self._show_menu()
 
+    def browse(self):
+        with self.lock:
+            if not self.cur or not self.music:
+                return
+            self.bg, self.view, self.pm, self.paused = True, "menu", None, False
+            self.shown = True
+            self.disp.ctrl(b"Z", b"\x00")
+            self.cond.notify_all()
+            self._show_menu()
+
+    def browse_home(self):
+        with self.lock:
+            self.browse()
+            self.go_home()
+
+    def resume_player(self):
+        with self.lock:
+            if not self.cur:
+                return
+            self.bg, self.view, self.pm, self.kb = False, "player", None, None
+            self.stack = self.stack[:1]
+            self.osd_until = clock() + OSD_SECONDS
+            self.hud_key = None
+        self._hud_update()
+
+    def _end_background(self):
+        with self.lock:
+            tok = self.token
+            self._remember()
+            self._cancel()
+            self.token = tok
+            self.bg, self.cur, self.shown = False, None, False
+            self._render_current()
+
+    def switch_mode(self):
+        with self.lock:
+            cur, pos = self.cur, self.pos
+            if not cur or is_radio(cur):
+                return
+            self.store.d["mode"] = "video" if self.music else "music"
+            self.store.save()
+            self.play(cur, start=max(pos, 0.01))
+
     def key(self, k):
         with self.lock:
-            if self.wake():
+            if self.wake() and self.view != "clock":
                 return
             v = self.view
+            if k == "G":
+                if clock() - self.kbd_sent_at > 2.0:
+                    self.go_home()
+                return
             if v == "menu":
                 self._menu_key(self.stack[-1], k, self.back)
             elif v == "pmenu":
@@ -2282,12 +2865,19 @@ class App:
             elif v == "clock":
                 if k == "H":
                     self.go_home()
+                elif k in ("u", "d", "l", "r"):
+                    self._clock_key(k)
                 else:
                     self.view = "menu"
                     self._show_menu()
             elif v == "loading":
-                if k in ("l", "L", "k", "B"):
-                    self.stop()
+                if k in ("k", "B"):
+                    if self.bg:
+                        self.token += 1
+                        self.view = "menu"
+                        self._show_menu()
+                    else:
+                        self.stop()
                 elif k == "H":
                     self.go_home()
             elif v == "player":
@@ -2297,54 +2887,87 @@ class App:
         return ((self.view == "menu" and self.stack[-1] is m) or
                 (self.view == "pmenu" and self.pm is m))
 
+    def _spot(self, m, i):
+        if m.kind != "grid":
+            return i
+        c, s = grid_cell(i, len(m.entries))
+        return (c, i // 4, s)
+
     def _animate(self, m, old):
-        grid = m.kind == "grid"
-
-        def spot(i):
-            if not grid:
-                return i
-            c, s = grid_cell(i, len(m.entries))
-            return (c, i // 4, s)
-        start = self.anim_at if self.anim_menu is m and self.anim_at is not None else spot(old)
-        end = spot(m.idx)
+        cur = self.anim_at if self.anim_menu is m and self.anim_at is not None else self._spot(m, old)
+        if m.kind != "grid":
+            cur = min(max(cur, m.idx - 2.5), m.idx + 2.5)
         self.anim_gen += 1
-        gen = self.anim_gen
-        self.anim_menu, self.anim_at = m, start
-        if not grid and abs(end - start) > 2.5:
-            self.anim_at = None
-            self._render_current()
-            return
+        self.anim_menu, self.anim_from, self.anim_at = m, cur, cur
+        self.anim_t0 = clock() - ANIM_STEP
+        self.anim_ev.set()
 
-        def frame(k):
-            t = k / ANIM_FRAMES
+    def _anim_step(self):
+        with self.lock:
+            m = self.anim_menu
+            if self.anim_at is None or not self._showing(m) or not m.entries:
+                self.anim_at = None
+                return False
+            t = min(1.0, (clock() - self.anim_t0) / ANIM_TIME)
+            if t >= 1.0:
+                self.anim_at = None
+                self._render_current()
+                return False
             ease = 1 - (1 - t) ** 3
+            end = self._spot(m, m.idx)
+            grid = m.kind == "grid"
             if grid:
-                at = tuple(a + (b - a) * ease for a, b in zip(start, end))
-                img = render_grid(m, self._toast_now(), at, math.sin(math.pi * t))
+                at = tuple(a + (b - a) * ease for a, b in zip(self.anim_from, end))
             else:
-                at = start + (end - start) * ease
-                img = render_menu(m, self._toast_now(), at)
+                at = self.anim_from + (end - self.anim_from) * ease
+            toast, gen = self._toast_now(), self.anim_gen
+        img = render_grid(m, toast, at, math.sin(math.pi * t)) if grid else render_menu(m, toast, at)
+        kind, data = pack_anim(img) if ANIM_JPEG else pack_ui(img)
+        with self.lock:
+            if gen != self.anim_gen or self.anim_at is None or not self._showing(m):
+                return self.anim_at is not None
             self.anim_at = at
-            self._publish(img)
+            self.disp.push(kind, data)
+        return True
 
-        frame(1)
-
-        def run():
-            for k in range(2, ANIM_FRAMES + 1):
-                time.sleep(ANIM_STEP)
-                with self.lock:
-                    if gen != self.anim_gen or not self._showing(m):
-                        return
-                    if k < ANIM_FRAMES:
-                        frame(k)
-                    else:
+    def _anim_loop(self):
+        while True:
+            self.anim_ev.wait()
+            self.anim_ev.clear()
+            while True:
+                began = clock()
+                try:
+                    more = self._anim_step()
+                except Exception as e:
+                    print("[anim]", clean(e))
+                    with self.lock:
+                        self.anim_gen += 1
                         self.anim_at = None
                         self._render_current()
-        threading.Thread(target=run, daemon=True).start()
+                    break
+                if not more:
+                    break
+                time.sleep(max(0.004, ANIM_STEP - (clock() - began)))
 
     def _menu_key(self, m, k, back):
         if k == "H":
             self.go_home()
+            return
+        e = m.entries[m.idx] if m.entries else None
+        if m.editing:
+            if e and e.adj and k != "L":
+                if k in ("u", "l", "U"):
+                    e.adj(-1)
+                elif k in ("d", "r", "D"):
+                    e.adj(1)
+                elif k in ("k", "K", "B"):
+                    m.editing = False
+                self._render_current()
+                return
+            m.editing = False
+        if k == "k" and e and e.adj:
+            m.editing = True
+            self._render_current()
             return
         if k == "B":
             back()
@@ -2355,10 +2978,10 @@ class App:
         n = len(m.entries)
         grid = m.kind == "grid" and n > 0
         page = 4 if m.kind == "video" else 5
-        if k == "u":
-            m.move(-1)
-        elif k == "d":
-            m.move(1)
+        if k in ("u", "d"):
+            step = self._turn_step(k) if not grid and n > ACCEL_MIN_ITEMS else 1
+            d = -step if k == "u" else step
+            m.move(d, wrap=step == 1)
         elif k == "U":
             m.idx = 0 if grid else max(0, min(n - 1, m.idx - page))
         elif k == "D":
@@ -2402,10 +3025,17 @@ class App:
             if vid:
                 self._prefetch(vid)
 
+    def _turn_step(self, k):
+        now = clock()
+        fast = k == self.turn_key and now - self.turn_at < ACCEL_GAP
+        self.turn_streak = self.turn_streak + 1 if fast else 0
+        self.turn_at, self.turn_key = now, k
+        return 1 if self.turn_streak < 3 else 3 if self.turn_streak < 8 else 5
+
     def _prefetch(self, vid):
         if self.pf_timer:
             self.pf_timer.cancel()
-        t = threading.Timer(0.6, self._prefetch_run, (vid,))
+        t = threading.Timer(1.2, self._prefetch_run, (vid,))
         t.daemon = True
         self.pf_timer = t
         t.start()
@@ -2427,10 +3057,12 @@ class App:
             self.open_pmenu()
         elif k == "K":
             self.toggle_pause()
-        elif k in ("u", "l"):
+        elif k == "u":
             self._seek_step(-1)
-        elif k in ("d", "r"):
+        elif k == "d":
             self._seek_step(1)
+        elif k in ("l", "r"):
+            self._skip_track(-1 if k == "l" else 1)
         elif k == "B":
             self._vol_step(1)
         elif k == "H":
@@ -2442,7 +3074,23 @@ class App:
         elif k == "L":
             self.stop()
 
+    def _skip_track(self, direction):
+        now = clock()
+        if now - self.skip_at < SKIP_GAP:
+            self.skip_at = now
+            return
+        self.skip_at = now
+        if direction > 0:
+            self.next_video()
+        elif self.ctx and (self.ctx_i > 0 or self.trail or is_radio(self.cur)):
+            self.prev_video()
+        else:
+            self._note("Không có bài trước", 1.5)
+
     def _seek_step(self, direction):
+        if is_radio(self.cur):
+            self._vol_step(direction)
+            return
         step = int(self.store.d.get("seek", 30))
         with self.lock:
             if not self.cur or self.view != "player":
@@ -2489,11 +3137,49 @@ class App:
     def open_keyboard(self):
         with self.lock:
             self.kb = Keyboard()
+            self.kb.set_suggestions(self._local_suggest(""))
             self.view = "kbd"
             self._publish(render_keyboard(self.kb))
 
+    def _local_suggest(self, text):
+        d = self.store.d
+        if not text.strip():
+            return d["searches"][:SUGGEST_N]
+        want, out, seen = fold(text), [], set()
+        for s in d["searches"] + QUICK_TOPICS + [x.get("channel", "") for x in d["history"]]:
+            key = fold(s)
+            if s and key != want and key not in seen and (key.startswith(want) or f" {want}" in key):
+                seen.add(key)
+                out.append(s)
+        return out[:SUGGEST_N]
+
+    def _suggest(self):
+        kb, text = self.kb, self.kb.text
+        kb.set_suggestions(self.sug_cache.get(text) or self._local_suggest(text))
+        if self.sug_timer:
+            self.sug_timer.cancel()
+        if not text.strip() or text in self.sug_cache:
+            return
+
+        def work():
+            try:
+                found = yt_suggest(text)
+            except Exception as e:
+                print("[suggest]", clean(e))
+                return
+            with self.lock:
+                if found:
+                    cache_put(self.sug_cache, text, found, 60)
+                if found and self.kb is kb and self.view == "kbd" and kb.text == text:
+                    kb.set_suggestions(found)
+                    self._publish(render_keyboard(kb))
+        self.sug_timer = threading.Timer(0.35, work)
+        self.sug_timer.daemon = True
+        self.sug_timer.start()
+
     def _kbd_key(self, k):
         kb = self.kb
+        before = kb.text
         if k in ("u", "d"):
             kb.step(-1 if k == "u" else 1)
         elif k in ("l", "r"):
@@ -2515,6 +3201,8 @@ class App:
         elif k == "R":
             kb.move(-1, 0)
             kb.add(" ")
+        if kb.text != before:
+            self._suggest()
         self._publish(render_keyboard(kb))
 
     def _kbd_close(self):
@@ -2526,6 +3214,7 @@ class App:
         if not q:
             return
         self.kb = None
+        self.kbd_sent_at = clock()
         self.search_async(q)
 
     def video_entries(self, items, mode="list"):
@@ -2608,10 +3297,12 @@ class App:
 
     def _home_entries(self):
         s = self.store.d
-        return [
+        now = [Entry("Đang phát", "", self.resume_player, icon="note")] if self.bg and self.cur else []
+        return now + [
             Entry("Tìm kiếm", "", self.open_keyboard, icon="search"),
             Entry("Chủ đề", "", lambda: self.open(Menu("Chủ đề gợi ý", self._topic_entries)), icon="tag"),
             Entry("Dành cho bạn", "", self.open_foryou, icon="star"),
+            Entry("Radio", "", self.open_radio, icon="radio"),
             Entry("Yêu thích", str(len(s["fav"])),
                   lambda: self.open(Menu("Yêu thích", lambda: self.video_entries(s["fav"]), "video")),
                   icon="star"),
@@ -2623,13 +3314,26 @@ class App:
                   icon="clock"),
             Entry("Kết quả", str(len(self.results)), self.open_results, icon="play"),
             Entry("Tìm gần đây", str(len(s["searches"])), self.open_recent, icon="search"),
-            Entry("Điều khiển web", "", lambda: self.show_message("Tìm bằng điện thoại", self.web_info()),
-                  icon="web"),
+            Entry("Điều khiển web", "", self.show_web, icon="web"),
             Entry("Đồng hồ", "", self.open_clock, icon="clock"),
             Entry("Tắt nguồn", "", self.confirm_power, icon="power"),
             Entry("Cài đặt", "", lambda: self.open(Menu("Cài đặt", self._settings_entries)), icon="gear"),
         ]
-        return E
+
+    def show_web(self):
+        with self.lock:
+            self.view = "msg"
+            pin = self.store.d["pin"] if self.store.d.get("pin_on", True) else ""
+            self._publish(render_web(self.web_url, pin))
+
+    def open_radio(self):
+        def build():
+            stations = radio_items()
+            return [Entry(x["title"], "", (lambda i=i: self.play(stations[i], ctx=stations, idx=i)), icon="radio")
+                    for i, x in enumerate(stations)]
+        m = Menu("Radio", build)
+        m.empty = "radio.json chưa có đài nào"
+        self.open(m)
 
     def _topic_entries(self):
         return [Entry(t, "", (lambda t=t: self.search_async(t)), icon="tag") for t in QUICK_TOPICS]
@@ -2690,7 +3394,13 @@ class App:
                 self.store.save()
             return f
 
+        def city(d):
+            s["city_name"] = CITIES[(self.city() + d) % len(CITIES)][0]
+            self.weather, self.weather_at = None, -1e9
+            self.store.save()
+
         return [
+            Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
             Entry("Độ sáng", f"< {round(self.disp.bright * 100 / 255)}% >", adj=bright, icon="gear"),
             Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear"),
             Entry("Chế độ phát", "< Nhạc >" if s.get("mode") == "music" else "< Video >",
@@ -2712,9 +3422,11 @@ class App:
                   adj=cycle("sponsor", [True, False]), icon="gear"),
             Entry("Hiệu ứng", "< Bật >" if s.get("anim", True) else "< Tắt >",
                   adj=cycle("anim", [True, False]), icon="gear"),
+            Entry("Đổi ảnh", f"< {photo_sec_label(s)} >",
+                  adj=lambda d: photo_sec_adj(self, d), icon="gear"),
             Entry("Mã PIN web", f"< {s['pin']} >" if s.get("pin_on", True) else "< Tắt >",
                   adj=self._pin_adj, icon="web"),
-            Entry("Xóa lịch sử xem", "", self._clear("history"), icon="clock"),
+            Entry("Xóa lịch sử xem", "", self._confirm_clear, icon="clock"),
             Entry("Thông tin", "", self._about, icon="help"),
         ]
 
@@ -2732,6 +3444,15 @@ class App:
         self.store.d["volume"] = self.disp.volume
         self.store.save()
 
+    def _confirm_clear(self):
+        def yes():
+            self.back()
+            self._clear("history")()
+        self.open(Menu("Xóa lịch sử xem?", lambda: [
+            Entry("Không", "", self.back, icon="list"),
+            Entry("Xóa", "", yes, icon="clock"),
+        ]))
+
     def _clear(self, key):
         def f():
             self.store.d[key] = []
@@ -2747,9 +3468,21 @@ class App:
                                        "Đổi cài đặt có hiệu lực từ bài kế tiếp.")
 
     def _pm_entries(self):
+        if is_radio(self.cur):
+            return [Entry("Tiếp tục", "", self.close_pmenu, icon="play"),
+                    Entry("Đài khác", "vẫn phát", self.browse, icon="radio"),
+                    Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear"),
+                    Entry("Đài kế tiếp", "", lambda: self.next_video(), icon="list"),
+                    Entry("Đài trước", "", lambda: self.prev_video(), icon="list"),
+                    Entry("Hẹn giờ tắt", f"< {self.sleep_label()} >", adj=self._sleep_adj, icon="clock"),
+                    Entry("Dừng phát", "", self.stop, icon="power"),
+                    Entry("Về màn hình chính", "", self.browse_home, icon="help")]
         fav = bool(self.cur) and self.store.is_fav(self.cur["id"])
         E = [Entry("Tiếp tục", "", self.close_pmenu, icon="play"),
-             Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear")]
+             Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear"),
+             Entry("Chuyển sang Video" if self.music else "Chuyển sang Nhạc", "", self.switch_mode, icon="note")]
+        if self.music:
+            E.insert(1, Entry("Duyệt bài khác", "vẫn phát", self.browse, icon="search"))
         if self.ctx and (self.ctx_i > 0 or self.trail):
             E.append(Entry("Video trước", "", lambda: self.prev_video(), icon="list"))
         E.append(Entry("Phát lại từ đầu", "", self.restart_video, icon="clock"))
@@ -2758,8 +3491,8 @@ class App:
             Entry("Video kế tiếp", "", lambda: self.next_video(), icon="list"),
             Entry("Bỏ yêu thích" if fav else "Thêm vào yêu thích", "", self._toggle_cur_fav, icon="star"),
             Entry("Video của kênh", "", self._pm_channel, icon="web"),
-            Entry("Về danh sách", "", self.stop, icon="search"),
-            Entry("Về màn hình chính", "", self.go_home, icon="help"),
+            Entry("Dừng phát" if self.music else "Về danh sách", "", self.stop, icon="power" if self.music else "search"),
+            Entry("Về màn hình chính", "", self.browse_home if self.music else self.go_home, icon="help"),
         ]
         return E
 
@@ -2776,7 +3509,7 @@ class App:
             self.token += 1
             tok = self.token
             self.view, self.loading_item = "loading", None
-            self._publish(render_message(head, text, hint="Bấm Trái để hủy"))
+            self._publish(render_message(head, text, hint="Bấm núm để hủy"))
 
         def run():
             try:
@@ -2854,30 +3587,58 @@ class App:
     def open_clock(self):
         with self.lock:
             self.view = "clock"
+            self.stack[-1].editing = False
+            self.page, self.month_off = PAGE_CLOCK, 0
             self.clock_sig = None
             self.disp.set_night(True)
             self._clock_refresh()
 
+    def city(self):
+        name = self.store.d.get("city_name")
+        return next((i for i, c in enumerate(CITIES) if c[0] == name), 0)
+
+    def _clock_key(self, k):
+        if k in ("u", "d"):
+            self.page = (self.page + (1 if k == "d" else -1)) % CLOCK_PAGES
+            self.month_off = 0
+        elif self.page == PAGE_CALENDAR:
+            self.month_off += 1 if k == "r" else -1
+        self.idle_at = clock()
+        self.disp.set_night(self.page == PAGE_CLOCK)
+        self.clock_sig = None
+        self._clock_refresh()
+
     def _clock_refresh(self):
         t = time.localtime()
-        w = self.weather
-        sig = (t.tm_hour, t.tm_min, t.tm_mday, id(w))
+        w, city = self.weather, self.city()
+        sig = (self.page, self.month_off, t.tm_min, t.tm_hour, t.tm_mday, id(w), BATT[0],
+               int(clock()) if self.page == PAGE_PC else 0)
         if sig != self.clock_sig:
             self.clock_sig = sig
-            self._publish(render_clock(t, w))
+            if self.page == PAGE_WEATHER:
+                img = render_forecast(w, city)
+            elif self.page == PAGE_CALENDAR:
+                img = render_calendar(t, self.month_off)
+            elif self.page == PAGE_PC:
+                img = render_pc(self.pc_stats, list(self.pc_hist))
+            else:
+                img = render_clock(t, w, city)
+            self._publish(img)
         if clock() - self.weather_at > WEATHER_TTL and not self.weather_busy:
             self.weather_busy = True
-            threading.Thread(target=self._weather_work, daemon=True).start()
+            threading.Thread(target=self._weather_work, args=(city,), daemon=True).start()
 
-    def _weather_work(self):
+    def _weather_work(self, city):
         try:
-            w = fetch_weather()
+            w = fetch_weather(city)
         except Exception as e:
             print("[weather]", clean(e))
             w = None
         with self.lock:
             self.weather_busy = False
-            if w:
+            if city != self.city():
+                self.weather_at = -1e9
+            elif w:
                 self.weather, self.weather_at = w, clock()
             else:
                 self.weather_at = clock() - WEATHER_TTL + 60
@@ -2885,8 +3646,27 @@ class App:
                 self.clock_sig = None
                 self._clock_refresh()
 
+    def _sample_pc(self):
+        if psutil is None:
+            return
+        now, net = clock(), psutil.net_io_counters()
+        mem = psutil.virtual_memory()
+        cpu = psutil.cpu_percent(None)
+        down = up = 0.0
+        if self.pc_net and 0 < now - self.pc_net[0] < 3:
+            dt = now - self.pc_net[0]
+            down = (net.bytes_recv - self.pc_net[1]) / dt
+            up = (net.bytes_sent - self.pc_net[2]) / dt
+        else:
+            self.pc_hist.clear()
+        self.pc_net = (now, net.bytes_recv, net.bytes_sent)
+        self.pc_stats = {"cpu": cpu, "ram": mem.percent, "used": (mem.total - mem.available) / 2 ** 30,
+                         "total": mem.total / 2 ** 30, "disk": psutil.disk_usage(str(Path(__file__).anchor)).percent,
+                         "down": down, "up": up}
+        self.pc_hist.append(cpu)
+
     def _toggle_cur_fav(self):
-        if self.cur:
+        if self.cur and not is_radio(self.cur):
             on = self.store.toggle_fav(self.cur)
             self.toast("Đã thêm yêu thích" if on else "Đã bỏ yêu thích")
 
@@ -2907,7 +3687,7 @@ class App:
             self.token += 1
             tok = self.token
             self.view, self.loading_item = "loading", None
-            self._publish(render_message("Đang tìm kiếm…", q, hint="Bấm Trái để hủy"))
+            self._publish(render_message("Đang tìm kiếm…", q, hint="Bấm núm để hủy"))
 
         def work():
             try:
@@ -2938,36 +3718,53 @@ class App:
         threading.Thread(target=kill_all, args=(old,), daemon=True).start()
         return self.gen
 
-    def play(self, item, ctx=None, idx=0, start=0.0):
+    def play(self, item, ctx=None, idx=0, start=0.0, quiet=False):
         with self.lock:
             self._remember()
-            saved = (self.store.d.get("resume") or {}).get(item["id"], 0)
+            resume = self.store.d.get("resume") or {}
+            saved = resume.get(item["id"], 0)
+            if saved and 0 < (item.get("dur") or 0) < RESUME_MIN_DUR:
+                resume.pop(item["id"], None)
+                self.store.save()
+            quiet = quiet and self.bg
             self.resume_note = ""
             if not start and saved:
                 start = max(0, saved - 3)
                 self.resume_note = f"Xem tiếp từ {fmt_time(start)}"
             self.last_item = item
+            tok = self.token
             gen = self._cancel()
+            if quiet:
+                self.token = tok
             if ctx is not None:
                 if list(ctx) != self.ctx:
                     self.played, self.trail = set(), []
                 self.ctx, self.ctx_i = list(ctx), idx
             self.played.add(item["id"])
             self.next_pick = None
-            self.cur, self.loading_item, self.pos, self.pm, self.kb = item, item, start, None, None
-            self.music = self.store.d.get("mode") == "music"
+            self.cur, self.pos = item, start
+            if not quiet:
+                self.bg, self.loading_item, self.pm, self.kb = False, item, None, None
+            self.music = quiet or is_radio(item) or self.store.d.get("mode") == "music"
             self.mnote_until = 0.0
             if item["id"] != self.seg_vid or not start:
                 self.seg_vid, self.seg_done = item["id"], set()
-            self._load_segments(item["id"])
+            if is_radio(item):
+                self.segments = []
+            else:
+                self._load_segments(item["id"])
             self.osd_until = 0.0
             self.shown = False
             self.hud_key = None
-            self.view = "loading"
-            self.store.add_history(item)
+            if not is_radio(item):
+                self.store.add_history(item)
             self.disp.set_layer(0, None)
             self.disp.set_layer(1, None)
-            self._publish(render_loading(item, self.music))
+            if quiet:
+                self.toast(f"Đang phát: {item.get('title', '')}", 2.5)
+            else:
+                self.view = "loading"
+                self._publish(render_loading(item, self.music))
         threading.Thread(target=self._run, args=(gen, item, start), daemon=True).start()
 
     def play_from_queue(self, i):
@@ -2980,7 +3777,7 @@ class App:
             self._remember()
             self._cancel()
             self.cur, self.pm, self.view = None, None, "menu"
-            self.shown = False
+            self.shown = self.bg = False
             self.disp.set_layer(0, None)
             self.disp.set_layer(1, None)
             self._show_menu()
@@ -2988,11 +3785,15 @@ class App:
     def next_video(self, auto=False, failed=False):
         with self.lock:
             last = self.last_item
+            if is_radio(last) and self.ctx:
+                i = (self.ctx_i + 1) % len(self.ctx)
+                self.play(self.ctx[i], ctx=self.ctx, idx=i, quiet=self.bg)
+                return
             if auto and not failed and last and self.store.d.get("repeat") == "one":
-                self.play(last)
+                self.play(last, quiet=self.bg)
                 return
             if self.queue:
-                self.play(self.queue.pop(0))
+                self.play(self.queue.pop(0), quiet=self.bg)
                 return
             i = self._peek_next()
             if i is not None:
@@ -3000,7 +3801,13 @@ class App:
                     self.trail = (self.trail + [self.ctx_i])[-100:]
                     if all(x["id"] in self.played for x in self.ctx):
                         self.played = set()
-                self.play(self.ctx[i], ctx=self.ctx, idx=i)
+                self.play(self.ctx[i], ctx=self.ctx, idx=i, quiet=self.bg)
+                return
+            if self.bg:
+                if last and self.store.d.get("related", True):
+                    self._related_background(last)
+                else:
+                    self._end_background()
                 return
             self.stop()
             if last and self.store.d.get("related", True):
@@ -3019,7 +3826,7 @@ class App:
             tok = self.token
             self.view, self.loading_item = "loading", None
             self._publish(render_message("Đang tìm bài liên quan…", item.get("title", ""),
-                                         hint="Bấm Trái để hủy"))
+                                         hint="Bấm núm để hủy"))
 
         def work():
             try:
@@ -3036,21 +3843,43 @@ class App:
                     self.show_message("Hết danh sách", "Không tìm được bài liên quan.")
         threading.Thread(target=work, daemon=True).start()
 
+    def _related_background(self, item):
+        tok = self.token
+        gen = self._cancel()
+        self.token = tok
+
+        def work():
+            try:
+                found = self._fresh_related(item)
+            except Exception as e:
+                print("[mix]", clean(e))
+                found = []
+            with self.lock:
+                if gen != self.gen or not self.bg:
+                    return
+                if found:
+                    self.play(found[0], ctx=found, idx=0, quiet=True)
+                else:
+                    self._end_background()
+        threading.Thread(target=work, daemon=True).start()
+
     def prev_video(self):
         with self.lock:
-            if self.store.d.get("shuffle") and self.trail:
+            if is_radio(self.cur) and self.ctx:
+                i = (self.ctx_i - 1) % len(self.ctx)
+            elif self.store.d.get("shuffle") and self.trail:
                 i = self.trail.pop()
             else:
                 i = self.ctx_i - 1
             if self.ctx and 0 <= i < len(self.ctx):
-                self.play(self.ctx[i], ctx=self.ctx, idx=i)
+                self.play(self.ctx[i], ctx=self.ctx, idx=i, quiet=self.bg)
 
     def toggle_pause(self):
         with self.lock:
             if self.view == "pmenu":
                 self.close_pmenu()
                 return
-            if self.view != "player":
+            if self.view != "player" and not self.bg:
                 return
             self.paused = not self.paused
             self.disp.ctrl(b"Z", bytes([1 if self.paused else 0]))
@@ -3086,25 +3915,57 @@ class App:
 
     def seek(self, delta=None, to=None):
         with self.lock:
-            if not self.cur or self.view not in ("player", "pmenu"):
+            if not self._audible() or is_radio(self.cur):
                 return
+            bg = self.bg
             was_menu = self.view == "pmenu"
             dur = self.cur.get("dur") or 0
             pos = max(0.0, to if to is not None else self.pos + delta)
             if dur:
                 pos = min(pos, max(0.0, dur - 3))
+            tok = self.token
             gen = self._cancel()
-            self.pos, self.view, self.pm = pos, "player", None
+            if bg:
+                self.token = tok
+                self.pos = pos
+            else:
+                self.pos, self.view, self.pm = pos, "player", None
             self.osd_until = clock() + OSD_SECONDS
             self.hud_key = None
             cur = self.cur
         if was_menu and not self.music:
             self._repush()
-        self._note(f"Tua đến {fmt_time(pos)}…")
+        if not bg:
+            self._note(f"Tua đến {fmt_time(pos)}…")
         self._hud_update()
         threading.Thread(target=self._run, args=(gen, cur, pos), daemon=True).start()
 
+    def _run_radio(self, gen, item, start):
+        pos, tries = start, 0
+        while True:
+            began = clock()
+            n, _ = self._play_once(gen, item, pos)
+            with self.lock:
+                if gen != self.gen:
+                    return
+                pos = self.pos
+            if n and clock() - began > 30:
+                tries = 0
+            tries += 1
+            if tries > RADIO_RETRIES:
+                break
+            self._note("Mất kết nối, đang nối lại…", 3)
+            time.sleep(2)
+            if gen != self.gen:
+                return
+        with self.lock:
+            if gen == self.gen:
+                self._fail("Không nghe được đài này. Link có thể đã đổi, sửa trong radio.json.")
+
     def _run(self, gen, item, start):
+        if is_radio(item):
+            self._run_radio(gen, item, start)
+            return
         pos, tries = start, 0
         while True:
             n, err = self._play_once(gen, item, pos)
@@ -3131,11 +3992,14 @@ class App:
             if gen == self.gen:
                 if self.store.d.get("autonext", True):
                     self.next_video(auto=True)
+                elif self.bg:
+                    self._end_background()
                 else:
                     self.stop()
 
     def _fail(self, err):
         self._remember()
+        bg, tok = self.bg, self.token
         self._cancel()
         self.cur = None
         self.shown = False
@@ -3144,6 +4008,16 @@ class App:
         self.disp.set_layer(1, None)
         self.fail_streak += 1
         has_next = bool(self.queue) or self._peek_next() is not None
+        if bg:
+            self.token = tok
+            if has_next and self.store.d.get("autonext", True) and self.fail_streak < MAX_FAILS:
+                t = threading.Timer(3.0, self._skip_failed_bg, (self.gen,))
+                t.daemon = True
+                t.start()
+            else:
+                self.bg, self.fail_streak = False, 0
+            self.toast("Không phát được bài này", 2.5)
+            return
         if not (has_next and self.store.d.get("autonext", True) and self.fail_streak < MAX_FAILS):
             self.fail_streak = 0
             self.show_message("Không phát được", err)
@@ -3152,6 +4026,11 @@ class App:
         t = threading.Timer(3.0, self._skip_failed, (self.token,))
         t.daemon = True
         t.start()
+
+    def _skip_failed_bg(self, gen):
+        with self.lock:
+            if gen == self.gen and self.bg:
+                self.next_video(auto=True, failed=True)
 
     def _skip_failed(self, tok):
         with self.lock:
@@ -3324,12 +4203,16 @@ class App:
     def _attempt_music(self, gen, item, start):
         vid, err0 = item["id"], ""
         first = None
-        try:
-            first = resolve_audio(vid)
-        except Exception as e:
-            err0 = clean(str(e).replace("ERROR:", ""))
-            print("[music]", err0)
-        sources = audio_sources(vid, start, MUSIC_RATE, (vid, "a"), lambda: resolve_audio(vid), first)
+        if is_radio(item):
+            url = item["url"]
+            sources = [("radio", lambda at: start_radio(url, MUSIC_RATE), RADIO_TIMEOUT)]
+        else:
+            try:
+                first = resolve_audio(vid)
+            except Exception as e:
+                err0 = clean(str(e).replace("ERROR:", ""))
+                print("[music]", err0)
+            sources = audio_sources(vid, start, MUSIC_RATE, (vid, "a"), lambda: resolve_audio(vid), first)
         print("[play]", vid, "nhạc", f"từ {start:.0f}s" if start else "", f"({MUSIC_RATE} Hz)")
         with self.lock:
             if gen != self.gen:
@@ -3337,6 +4220,8 @@ class App:
             ms = self._new_msess()
             self.ms_start = start
             self.disp.reset(ms, active=True, audio=True, rate=MUSIC_RATE)
+            if self.paused:
+                self.disp.ctrl(b"Z", b"\x01")
         bps = MUSIC_RATE * 2
         pump = AudioPump(self, gen, ms, sources, bps, start=start, dur=item.get("dur") or 0)
         pump.launch()
@@ -3347,7 +4232,7 @@ class App:
             with self.lock:
                 if gen != self.gen:
                     return 0, ""
-                if self.view == "loading":
+                if self.view == "loading" and not self.bg:
                     self.view = "player"
                 self.shown = True
                 self.hud_key = None
@@ -3408,7 +4293,7 @@ class App:
         return {"ok": True, "volume": self.disp.volume}
 
     def api(self, name, q):
-        if name not in ("state", "list"):
+        if name not in ("state", "list", "radio"):
             self.wake()
         if name == "go":
             return self._api_go(q.get("q", "").strip())
@@ -3446,6 +4331,24 @@ class App:
                     else:
                         self.queue_move(i, 1 if q.get("d") == "1" else -1)
                 self._render_current()
+            return {"ok": True}
+        if name == "radio":
+            return {"items": [x["title"] for x in radio_items()]}
+        if name == "radioplay":
+            stations = radio_items()
+            i = int(q.get("i", -1))
+            if not 0 <= i < len(stations):
+                return {"error": "Không tìm thấy đài"}
+            self.play(stations[i], ctx=stations, idx=i)
+            return {"ok": True}
+        if name == "mode":
+            self.set_mode(q.get("v", ""))
+            return {"ok": True}
+        if name == "sleep":
+            self.set_sleep(int(q.get("v", 0)))
+            return {"ok": True}
+        if name == "clearhist":
+            self.clear_history()
             return {"ok": True}
         if name == "ctl":
             return self._api_ctl(q)
@@ -3509,7 +4412,7 @@ class App:
             self.stop()
         elif c == "fav":
             with self.lock:
-                if self.cur:
+                if self.cur and not is_radio(self.cur):
                     self.store.toggle_fav(self.cur)
                     self._render_current()
         return {"ok": True}
@@ -3517,22 +4420,26 @@ class App:
     def _api_state(self):
         with self.lock:
             c = self.cur
-            return {"playing": bool(c) and self.view in ("player", "pmenu", "loading"),
+            return {"playing": bool(c) and (self.bg or self.view in ("player", "pmenu", "loading")),
                     "view": self.view, "id": c["id"] if c else "",
                     "title": c["title"] if c else "", "channel": c.get("channel", "") if c else "",
                     "pos": self.pos, "dur": (c.get("dur") or 0) if c else 0,
                     "paused": self.paused, "fav": bool(c) and self.store.is_fav(c["id"]),
                     "queue": len(self.queue), "bright": self.disp.bright,
-                    "volume": self.disp.volume}
+                    "volume": self.disp.volume, "mode": self.store.d.get("mode", "video"),
+                    "sleep": self.sleep_min, "sleep_left": self.sleep_label() if self.sleep_at else "",
+                    "battery": BATT[0],
+                    "missing": [{"name": n, "why": w, "how": h} for n, w, h in MISSING]}
 
 
 PAGE = r"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ESP32-S3 YouTube</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff453a'/%3E%3Cpath d='M12 9v14l12-7z' fill='white'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#0d1320;--panel:#161f31;--line:#26324b;--txt:#e8edf6;--dim:#8794ae;--hi:#ffb54a;--hi-ink:#1b1204}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,"Segoe UI",Roboto,sans-serif;padding-bottom:210px}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,"Segoe UI",Roboto,sans-serif;padding-bottom:265px}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 14px 0;border-bottom:1px solid var(--line)}
 .search{display:flex;gap:8px}
 input[type=text]{flex:1;min-width:0;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:16px}
@@ -3562,7 +4469,15 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
 .sl input[type=range]{width:100%;min-width:0;accent-color:var(--hi)}
 .sl button{padding:4px 0;width:40px;font-size:18px;line-height:1.2;flex:none}
 .sl .val{text-align:right}
+#warn{margin:10px auto;max-width:832px;padding:10px 14px;border:1px solid var(--hi);border-radius:10px;font-size:13px;overflow-wrap:anywhere}
+#warn code{display:block;color:var(--dim);margin-bottom:6px}
+.opts{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--dim);font-size:13px}
+.opts select{margin-left:6px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font:inherit}
 @media (max-width:480px){.card img{width:118px}}
+.pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:10px}
+.ph{position:relative}
+.ph img{width:100%;aspect-ratio:320/170;object-fit:cover;border-radius:8px;background:var(--panel);display:block}
+.ph button{position:absolute;right:4px;top:4px;padding:2px 8px;font-size:12px}
 @media (prefers-reduced-motion:no-preference){button{transition:border-color .15s}}
 #lock{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 #lock[hidden]{display:none}
@@ -3576,9 +4491,10 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
  <button class="hi" id="go">Tìm</button></div>
  <div class="tabs">
   <button class="tab on" data-t="results">Kết quả</button><button class="tab" data-t="queue">Hàng đợi</button>
-  <button class="tab" data-t="fav">Yêu thích</button><button class="tab" data-t="history">Đã xem</button>
+  <button class="tab" data-t="radio">Radio</button><button class="tab" data-t="fav">Yêu thích</button><button class="tab" data-t="history">Đã xem</button><button class="tab" data-t="photos">Ảnh</button>
  </div>
 </header>
+<div id="warn" hidden></div>
 <main id="list"><p class="dim">Gõ từ khóa để tìm video. Kết quả cũng hiện trên màn hình thiết bị.</p></main>
 <div id="now"><div class="in">
  <div id="nt">Chưa phát gì</div><div class="dim" id="nc"></div>
@@ -3598,6 +4514,11 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
  <div class="sl"><span class="lb">Độ sáng</span>
   <input type="range" id="br" min="0" max="255" step="1" value="205" aria-label="Độ sáng">
   <span class="val" id="bl">80%</span></div>
+ <div class="opts">
+  <label>Chế độ<select id="md"><option value="video">Video</option><option value="music">Nhạc</option></select></label>
+  <label>Hẹn giờ tắt<select id="sp"><option value="0">Tắt</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option></select></label>
+  <span id="sl"></span><span id="bat"></span>
+ </div>
 </div></div>
 <script>
 const $=s=>document.querySelector(s);
@@ -3610,7 +4531,7 @@ async function api(p){try{const r=await fetch('/api/'+p,{cache:'no-store'});
 document.querySelector('#lock').onsubmit=async e=>{e.preventDefault();const p=document.querySelector('#pin');
  const r=await (await fetch('/login?pin='+encodeURIComponent(p.value),{cache:'no-store'})).json();p.value='';
  if(r.result==='ok'){document.querySelector('#lock').hidden=true;load();poll()}
- else document.querySelector('#pm').textContent=r.result==='locked'?'Sai quá nhiều lần, đợi 5 phút':'Sai mã PIN'};
+ else document.querySelector('#pm').textContent=r.result==='locked'?'Sai quá nhiều lần, đợi 5 phút':r.result==='standby'?'Thiết bị đang tắt màn hình, bấm núm để bật rồi thử lại':'Sai mã PIN'};
 function card(it,i){const id=esc(it.id);
  const q=tab==='queue'?`<button onclick="qop('qmove',${i},'${id}',-1)" aria-label="Đưa lên">▲</button>
  <button onclick="qop('qmove',${i},'${id}',1)" aria-label="Đưa xuống">▼</button>
@@ -3620,11 +4541,56 @@ function card(it,i){const id=esc(it.id);
  <span class="dim">${esc(it.channel||'')}${it.dur?' · '+fmt(it.dur):''}</span>
  <div class="acts"><button class="hi" onclick="act('play','${id}')">Phát</button>${q}
  <button onclick="act('fav','${id}')" aria-label="Yêu thích">${it.fav?'Bỏ Lưu':'Lưu'}</button></div></div></div>`}
-async function load(){const r=await api('list?name='+tab);const a=r.items||[];
- const clr=tab==='queue'&&a.length?`<button onclick="qop('qclear')">Xóa cả hàng đợi</button>`:'';
+async function loadRadio(){const r=await api('radio');if(tab!=='radio')return;
+ $('#list').innerHTML=(r.items||[]).map((n,i)=>`<div class="card" style="align-items:center;justify-content:space-between"><b>${esc(n)}</b><button class="hi" onclick="radio(${i})">Nghe</button></div>`).join('')||'<p class="dim">radio.json chưa có đài nào.</p>'}
+async function radio(i){await api('radioplay?i='+i);poll()}
+async function load(){if(tab==='radio')return loadRadio();if(tab==='photos')return loadPhotos();const r=await api('list?name='+tab);const a=r.items||[];
+ const clr=!a.length?'':tab==='queue'?`<button onclick="qop('qclear')">Xóa cả hàng đợi</button>`
+ :tab==='history'?`<button onclick="clearHist()">Xóa lịch sử xem</button>`:'';
  $('#list').innerHTML=a.length?clr+a.map(card).join(''):'<p class="dim">Chưa có video nào ở đây.</p>'}
 async function qop(op,i,id,d){await api(op+'?i='+i+'&id='+id+'&d='+d);load();poll()}
 async function act(a,id){await api(a+'?id='+id+'&list='+tab);if(a!=='play')load();poll()}
+async function clearHist(){if(!confirm('Xóa toàn bộ lịch sử xem?'))return;await api('clearhist');load()}
+async function loadPhotos(){const r=await api('photos');if(tab!=='photos')return;const a=r.items||[];
+ $('#list').innerHTML='<div class="card" style="flex-direction:column"><b>Thêm ảnh cho khung ảnh</b><span class="dim">Chọn ảnh, kéo để căn vị trí, kéo thanh để phóng to hoặc thu nhỏ. Khung xem trước đúng tỉ lệ màn hình thiết bị.</span><input type="file" id="pf" accept="image/*"></div><div id="crop"></div>'
+ +(a.length?'<div class="pg">'+a.map(n=>`<div class="ph"><img loading="lazy" alt="" src="/api/photo?n=${encodeURIComponent(n)}"><button onclick="photoDel('${esc(n)}')">Xóa</button></div>`).join('')+'</div>':'<p class="dim">Chưa có ảnh nào trong khung.</p>');
+ $('#pf').onchange=e=>{const f=e.target.files[0];if(f)startCrop(f)}}
+async function photoDel(n){if(!confirm('Xóa ảnh này?'))return;await api('photodel?n='+encodeURIComponent(n));loadPhotos()}
+function startCrop(f){const url=URL.createObjectURL(f),img=new Image();
+ img.onerror=()=>{URL.revokeObjectURL(url);$('#crop').innerHTML='<p>Không đọc được ảnh này.</p>'};
+ img.onload=()=>{
+  const CW=640,CH=340,iw=img.naturalWidth,ih=img.naturalHeight;
+  const lo=Math.min(CW/iw,CH/ih),cover=Math.max(CW/iw,CH/ih),hi=cover*4;
+  let s=cover,x=CW/2,y=CH/2,d=null;
+  $('#crop').innerHTML=`<div class="card" style="flex-direction:column;gap:8px"><b>Xem trước (đúng như trên thiết bị)</b>
+  <canvas id="cc" width="${CW}" height="${CH}" style="width:100%;max-width:480px;aspect-ratio:320/170;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:grab;background:#000"></canvas>
+  <div class="sl" style="width:100%;max-width:480px"><span class="lb">Phóng</span><input type="range" id="cz" min="0" max="100" step="1" aria-label="Phóng to"><span class="val" id="czv"></span></div>
+  <div class="acts"><button class="hi" id="cs">Lưu vào khung ảnh</button><button id="cfit">Vừa khung</button><button id="cfill">Lấp đầy</button><button id="cx">Hủy</button></div>
+  <span class="dim" id="cm"></span></div>`;
+  const cc=$('#cc'),g=cc.getContext('2d'),cz=$('#cz');
+  const draw=()=>{g.fillStyle='#000';g.fillRect(0,0,CW,CH);g.imageSmoothingQuality='high';
+   g.drawImage(img,x-iw*s/2,y-ih*s/2,iw*s,ih*s);
+   cz.value=hi>lo?Math.round((s-lo)/(hi-lo)*100):0;$('#czv').textContent=Math.round(s/cover*100)+'%'};
+  const setS=v=>{s=Math.min(hi,Math.max(lo,v));draw()};
+  cz.oninput=()=>setS(lo+(hi-lo)*cz.value/100);
+  $('#cfit').onclick=()=>{s=lo;x=CW/2;y=CH/2;draw()};
+  $('#cfill').onclick=()=>{s=cover;x=CW/2;y=CH/2;draw()};
+  cc.onpointerdown=e=>{d=[e.clientX,e.clientY];cc.setPointerCapture(e.pointerId)};
+  cc.onpointermove=e=>{if(!d)return;const k=CW/cc.getBoundingClientRect().width;
+   x+=(e.clientX-d[0])*k;y+=(e.clientY-d[1])*k;d=[e.clientX,e.clientY];draw()};
+  cc.onpointerup=cc.onpointercancel=()=>{d=null};
+  cc.onwheel=e=>{e.preventDefault();setS(s*(e.deltaY<0?1.08:0.92))};
+  $('#cx').onclick=()=>{URL.revokeObjectURL(url);$('#crop').innerHTML='';$('#pf').value=''};
+  $('#cs').onclick=()=>{$('#cs').disabled=true;$('#cm').textContent='Đang lưu…';
+   cc.toBlob(async b=>{try{const r=await fetch('/api/photoup',{method:'POST',body:b,headers:{'Content-Type':'image/jpeg'}});
+    if(r.status===401){document.querySelector('#lock').hidden=false;$('#cs').disabled=false;return}
+    const j=await r.json();if(j.error){$('#cm').textContent=j.error;$('#cs').disabled=false;return}
+    URL.revokeObjectURL(url);loadPhotos()}catch(e){$('#cm').textContent='Lỗi: '+e;$('#cs').disabled=false}},'image/jpeg',0.92)};
+  draw()};
+ img.src=url}
+const md=$('#md'),sp=$('#sp');
+md.onchange=async e=>{e.target.blur();await api('mode?v='+e.target.value);poll()};
+sp.onchange=async e=>{e.target.blur();await api('sleep?v='+e.target.value);poll()};
 async function go(){const q=$('#q').value.trim();if(!q)return;tab='results';mark();
  $('#list').innerHTML='<p class="dim">Đang xử lý…</p>';
  const r=await api('go?q='+encodeURIComponent(q));
@@ -3653,8 +4619,18 @@ async function poll(){const s=await api('state');if(s.error)return;
  $('#pp').textContent=s.paused?'Tiếp tục':'Tạm dừng';$('#fv').textContent=s.fav?'Bỏ Lưu':'Lưu';
  if(!drag){$('#prog').max=s.dur||1;$('#prog').value=s.pos;$('#tp').textContent=fmt(s.pos);$('#td').textContent=s.dur?fmt(s.dur):'--:--'}
  if(document.activeElement!==br){br.value=s.bright;showBr(s.bright)}
- if(document.activeElement!==vol){vol.value=s.volume;showVol(s.volume)}}
-setInterval(poll,1000);poll();
+ if(document.activeElement!==vol){vol.value=s.volume;showVol(s.volume)}
+ if(document.activeElement!==md)md.value=s.mode;
+ if(document.activeElement!==sp)sp.value=s.sleep;
+ $('#sl').textContent=s.sleep_left?'('+s.sleep_left+')':'';
+ const w=$('#warn'),mi=s.missing||[];w.hidden=!mi.length;
+ if(mi.length)w.innerHTML='<b>Còn thiếu file hỗ trợ</b>'+mi.map(m=>`<div>${esc(m.name)}: ${esc(m.why)}</div><code>${esc(m.how)}</code>`).join('');
+ $('#bat').textContent=s.battery===null?'':s.battery==='usb'?'Nguồn USB':'Pin '+s.battery+'%'}
+async function boot(){const m=location.hash.match(/^#p=(\d{4})$/);
+ if(m){history.replaceState(null,'',location.pathname);
+  try{await fetch('/login?pin='+m[1],{cache:'no-store'})}catch(e){}}
+ load();poll()}
+setInterval(poll,1000);boot();
 </script></body></html>"""
 
 
@@ -3699,6 +4675,8 @@ class Handler(BaseHTTPRequestHandler):
             self.stream()
         elif u.path == "/login":
             self.login(parse_qs(u.query).get("pin", [""])[0])
+        elif u.path == "/api/photo" and self.authorized():
+            photo_send(self, parse_qs(u.query).get("n", [""])[0])
         elif u.path.startswith("/api/") and not self.authorized():
             self._send(401, json.dumps({"error": "pin"}), "application/json; charset=utf-8")
         elif u.path.startswith("/api/"):
@@ -3714,6 +4692,25 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
         else:
             self._send(404, "not found", "text/plain")
+
+    def do_POST(self):
+        if not self.authorized():
+            self._send(401, json.dumps({"error": "pin"}), "application/json; charset=utf-8")
+            return
+        if urlparse(self.path).path != "/api/photoup":
+            self._send(404, "not found", "text/plain")
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 < n <= PHOTO_BODY_MAX:
+                raise ValueError("Ảnh rỗng hoặc quá lớn")
+            data = {"ok": True, "name": photo_save(self.rfile.read(n))}
+            with app.lock:
+                app.clock_sig = None
+        except Exception as e:
+            print("[anh]", clean(e))
+            data = {"error": clean(e, 200)}
+        self._send(200, json.dumps(data, ensure_ascii=False), "application/json; charset=utf-8")
 
     def authorized(self):
         if not app.store.d.get("pin_on", True):
@@ -3745,7 +4742,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             conn = self.connection
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 128 * 1024)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32 * 1024)
         except OSError:
             return
         STREAM_KNOWN[0] = self.client_address[0]
@@ -3762,22 +4759,25 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     buf += data
                     while buf:
-                        if buf[:1] == b"#":
+                        if buf[:1] in (b"#", b"!"):
                             nl = buf.find(b"\n")
                             if nl < 0:
                                 if len(buf) > 64:
                                     buf = b""
                                 break
-                            line, buf = buf[1:nl], buf[nl + 1:]
+                            tag, line, buf = buf[:1], buf[1:nl], buf[nl + 1:]
                             try:
-                                sess, ms = line.split(b",")
-                                app.on_pos(int(sess), int(ms))
+                                if tag == b"!":
+                                    app.on_batt(int(line))
+                                else:
+                                    sess, ms = line.split(b",")
+                                    app.on_pos(int(sess), int(ms))
                             except Exception as e:
                                 print("[pos]", clean(e))
                         else:
                             ch = KEYMAP.get(chr(buf[0]), chr(buf[0]))
                             buf = buf[1:]
-                            if ch in "udlrkUDLRKBH":
+                            if ch in "udlrkUDLRKBHG":
                                 try:
                                     app.key(ch)
                                 except Exception as e:
@@ -3875,6 +4875,243 @@ def beacon():
         time.sleep(2)
 
 
+import xml.etree.ElementTree as ET
+
+NEWS_URLS = [("Tuổi Trẻ", "https://tuoitre.vn/rss/tin-moi-nhat.rss"),
+             ("Thanh Niên", "https://thanhnien.vn/rss/home.rss"),
+             ("Dân trí", "https://dantri.com.vn/rss/home.rss")]
+GOLD_URL = "https://www.vang.today/api/prices"
+FX_URL = "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx"
+PHOTO_DIR = Path(__file__).with_name("Picture_data")
+PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+PHOTO_MAX = 100
+PHOTO_BODY_MAX = 6 * 1024 * 1024
+PHOTO_SECS = [0, 5, 10, 30, 60, 300]
+
+
+def photo_sec_label(s):
+    v = s.get("photo_sec", 10)
+    return "Tắt" if not v else f"{v}s" if v < 60 else f"{v // 60}p"
+
+
+def photo_sec_adj(app, d):
+    s = app.store.d
+    v = s.get("photo_sec", 10)
+    i = PHOTO_SECS.index(v) if v in PHOTO_SECS else 2
+    s["photo_sec"] = PHOTO_SECS[(i + d) % len(PHOTO_SECS)]
+    app.store.save()
+    app.clock_sig = None
+
+
+X_CACHE, X_BUSY = {}, set()
+
+
+def x_get(url, timeout=25):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        "Accept": "application/rss+xml,application/xml,text/xml,application/json,*/*",
+        "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.5"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8-sig", "replace").strip()
+
+
+def x_news():
+    last = None
+    for name, url in NEWS_URLS:
+        try:
+            root = ET.fromstring(x_get(url))
+            items = [" ".join((x.findtext("title") or "").split()) for x in root.iter("item")]
+            items = [t for t in items if t][:30]
+            if items:
+                return items
+        except Exception as e:
+            print(f"[tin] {name}: {clean(e)}")
+            last = e
+    raise last or ValueError("không có tin")
+
+
+def x_gold():
+    d = json.loads(x_get(GOLD_URL))
+    table = d["prices"] if "prices" in d else {x["type_code"]: x for x in d["data"]}
+    return [(name, float(table[code]["buy"]), float(table[code]["sell"]))
+            for code, name in (("SJL1L10", "SJC miếng"), ("SJ9999", "Nhẫn SJC")) if code in table]
+
+
+def x_fx():
+    rows = {x.get("CurrencyCode"): x for x in ET.fromstring(x_get(FX_URL)).iter("Exrate")}
+    return [(c, rows[c].get("Transfer"), rows[c].get("Sell"))
+            for c in ("USD", "EUR", "JPY", "CNY") if c in rows]
+
+
+def x_cached(key, work, ttl):
+    expiry, data = X_CACHE.get(key, (0, None))
+    if time.time() > expiry and key not in X_BUSY:
+        X_BUSY.add(key)
+
+        def run():
+            try:
+                X_CACHE[key] = (time.time() + ttl, work())
+            except Exception as e:
+                print(f"[{key}]", clean(e))
+                X_CACHE[key] = (time.time() + 60, data)
+            finally:
+                X_BUSY.discard(key)
+        threading.Thread(target=run, daemon=True).start()
+    return data
+
+
+def photo_files():
+    PHOTO_DIR.mkdir(exist_ok=True)
+    return sorted(p for p in PHOTO_DIR.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_EXT)
+
+
+def photo_save(data):
+    if len(photo_files()) >= PHOTO_MAX:
+        raise ValueError(f"Đã đủ {PHOTO_MAX} ảnh, hãy xóa bớt")
+    with Image.open(io.BytesIO(data)) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im = ImageOps.pad(im, (W, H), Image.LANCZOS, color=(0, 0, 0))
+    name = time.strftime("%Y%m%d-%H%M%S") + f"-{secrets.token_hex(2)}.jpg"
+    im.save(PHOTO_DIR / name, "JPEG", quality=92)
+    return name
+
+
+def photo_send(h, name):
+    p = next((x for x in photo_files() if x.name == name), None)
+    if not p:
+        h._send(404, "not found", "text/plain")
+        return
+    data = p.read_bytes()
+    try:
+        h.send_response(200)
+        h.send_header("Content-Type", "image/jpeg")
+        h.send_header("Content-Length", str(len(data)))
+        h.send_header("Cache-Control", "max-age=3600")
+        h.end_headers()
+        h.wfile.write(data)
+    except OSError:
+        pass
+
+
+def x_finish(cv, page):
+    page_dots(cv, page)
+    return cv.done()
+
+
+def x_draw_news(off):
+    cv = Canvas()
+    header(cv, "Tin mới")
+    items = x_cached("tin", x_news, 600)
+    if not items:
+        centered(cv, 80, "Đang lấy tin…", font(14), DIM)
+    else:
+        pages = (len(items) + 2) // 3
+        start = (off % pages) * 3
+        for i, title in enumerate(items[start:start + 3]):
+            y = 30 + i * 43
+            cv.rr((6, y + 3, 8, y + 33), 1, fill=ACC)
+            for k, line in enumerate(wrap(title, font(13), W - 24, 2)):
+                cv.text((14, y + k * 18), line, font(13), WHITE)
+    return x_finish(cv, PG_NEWS)
+
+
+def x_draw_money():
+    cv = Canvas()
+    header(cv, "Vàng và tỷ giá")
+    f, fb = font(12), font(12, True)
+
+    def row(y, name, a, b, fnt=f, col=WHITE):
+        cv.text((10, y), name, fnt, col)
+        cv.text((210 - tw(a, fnt), y), a, fnt, col)
+        cv.text((W - 10 - tw(b, fnt), y), b, fnt, col)
+
+    g, x = x_cached("vang", x_gold, 600), x_cached("tygia", x_fx, 900)
+    row(30, "Vàng (triệu/lượng)", "Mua", "Bán", fb, GOLD)
+    for i, (name, buy, sell) in enumerate(g or []):
+        row(46 + i * 16, name, f"{buy / 1e6:.1f}", f"{sell / 1e6:.1f}")
+    row(82, "Vietcombank (đồng)", "Mua CK", "Bán", fb, GOLD)
+    for i, (code, buy, sell) in enumerate(x or []):
+        row(98 + i * 15, code, buy, sell)
+    if not g:
+        row(46, "Đang lấy giá vàng…", "", "", col=DIM)
+    if not x:
+        row(98, "Đang lấy tỷ giá…", "", "", col=DIM)
+    return x_finish(cv, PG_MONEY)
+
+
+def x_draw_photo(path):
+    if path:
+        try:
+            with Image.open(path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                return ImageOps.pad(im, (W, H), color=(0, 0, 0))
+        except Exception as e:
+            print("[anh]", path.name, e)
+    cv = Canvas()
+    centered(cv, 65, "Chưa có ảnh xem được", font(15, True), WHITE)
+    centered(cv, 90, "Vào web, tab Ảnh để thêm ảnh", font(12), DIM)
+    return x_finish(cv, PG_PHOTO)
+
+
+_old_refresh, _old_key, _old_tick, _old_api = App._clock_refresh, App._clock_key, App._tick, App.api
+
+
+def _x_refresh(self):
+    if self.page < PG_NEWS:
+        return _old_refresh(self)
+    off = getattr(self, "x_off", 0)
+    if self.page == PG_NEWS:
+        step = off + int(time.time() // 10)
+        sig = (self.page, step, id(x_cached("tin", x_news, 600)))
+        make = lambda: x_draw_news(step)
+    elif self.page == PG_MONEY:
+        sig = (self.page, id(x_cached("vang", x_gold, 600)), id(x_cached("tygia", x_fx, 900)))
+        make = x_draw_money
+    else:
+        files = photo_files()
+        sec = self.store.d.get("photo_sec", 10)
+        slot = int(time.time() // sec) if sec else 0
+        path = files[(off + slot) % len(files)] if files else None
+        sig = (self.page, path)
+        make = lambda: x_draw_photo(path)
+    if sig != self.clock_sig:
+        self.clock_sig = sig
+        self._publish(make(), self.page == PG_PHOTO)
+
+
+def _x_key(self, k):
+    if k in ("u", "d"):
+        self.x_off = 0
+    elif self.page in (PG_NEWS, PG_PHOTO):
+        self.x_off = getattr(self, "x_off", 0) + (1 if k == "r" else -1)
+    _old_key(self, k)
+
+
+def _x_tick(self):
+    with self.lock:
+        if self.view == "clock" and self.page == PG_PHOTO:
+            self.active_at = clock()
+    _old_tick(self)
+
+
+def _x_api(self, name, q):
+    if name == "photos":
+        return {"items": [p.name for p in photo_files()]}
+    if name == "photodel":
+        p = next((x for x in photo_files() if x.name == q.get("n", "")), None)
+        if not p:
+            return {"error": "Không tìm thấy ảnh"}
+        p.unlink()
+        with self.lock:
+            self.clock_sig = None
+        return {"ok": True}
+    return _old_api(self, name, q)
+
+
+App._clock_refresh, App._clock_key, App._tick, App.api = _x_refresh, _x_key, _x_tick, _x_api
+
+
 if __name__ == "__main__":
     sys.setswitchinterval(0.001)
     if sys.platform == "win32":
@@ -3887,15 +5124,18 @@ if __name__ == "__main__":
         if hasattr(stream_, "reconfigure"):
             stream_.reconfigure(encoding="utf-8", errors="replace")
     if not shutil.which("ffmpeg"):
-        sys.exit("Không tìm thấy ffmpeg trong PATH. Cài: winget install Gyan.FFmpeg")
-    if not shutil.which("deno"):
-        print('CẢNH BÁO: chưa có deno. Cài: winget install DenoLand.Deno '
-              'và pip install -U "yt-dlp[default]" (rồi mở lại terminal)')
-    if not COOKIES_FILE.exists() and not COOKIES_BROWSER:
-        print("CẢNH BÁO: chưa có cookies.txt cạnh server.py, YouTube có thể yêu cầu đăng nhập.")
+        stop_with("THIẾU ffmpeg, server không chạy được.\n"
+                  f"Cài: {install_hint('ffmpeg')}\nSau đó mở lại cửa sổ lệnh.")
+    MISSING[:] = missing_support()
+    if MISSING:
+        print("CẢNH BÁO: còn thiếu file hỗ trợ (server vẫn chạy):")
+        for name, why, how in MISSING:
+            print(f"  - {name}: {why}\n      {how}")
+        print("Cài xong hãy mở lại cửa sổ lệnh và chạy lại server.")
     ip = lan_ip()
     app = App()
     app.web_url = f"http://{ip}:{PORT}"
+    app.show_missing()
     threading.Thread(target=beacon, daemon=True).start()
     print(f"Server: {app.web_url}")
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
