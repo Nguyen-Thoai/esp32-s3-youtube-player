@@ -1,4 +1,4 @@
-# Buid For ESP32 S3 1.9" Parallel 8 Bit 
+# Buid For ESP32 S3 1.9" Parallel 8 Bit
 # By Nguyen Thoai
 import importlib.util
 import io
@@ -102,6 +102,7 @@ MAX_FAILS = 3
 RESUME_MIN_DUR = 300
 PREFETCH_BEFORE = 30
 PLAYLIST_MAX = 100
+SAVED_MAX = 30
 RELATED_MAX = 25
 NORM = [True]
 SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
@@ -113,7 +114,9 @@ BATT_CURVE = [(3300, 0), (3600, 10), (3700, 25), (3800, 50), (3900, 65), (4000, 
 BATT_USB_MV = 4300
 BATT_MIN_MV = 2500
 NORM_FILTER = "dynaudnorm=f=250:g=15:p=0.9:m=8:r=0.2"
-SLEEP_CHOICES = [0, 15, 30, 60]
+SLEEP_CHOICES = [0, 15, 30, 60, 90, 120]
+AUTO_OFF_CHOICES = [0, 10, 30, 60]
+LOW_BATT = (5, 15)
 DIM_CHOICES = [0, 1, 5, 10]
 DIM_LEVEL = 12
 REPEAT_LABELS = {"off": "Tắt", "one": "Một bài", "all": "Tất cả"}
@@ -121,35 +124,35 @@ SB_API = "https://sponsor.ajay.app/api/skipSegments"
 SB_CATS = ["sponsor", "selfpromo", "interaction"]
 SB_MUSIC_CATS = SB_CATS + ["music_offtopic"]
 PIN_FIXED = "1510"
-ANIM_FRAMES = 5
 ANIM_STEP = 0.034
 ANIM_TIME = 0.18
 ANIM_JPEG = True
 ANIM_Q = 85
+MUSIC_SPLIT = 98
 PIN_TRIES = 5
 PIN_LOCK = 300
-VIZ_BARS = 8
+VIZ_BARS = 32
 
 BG, PANEL, SEL, LINE = (10, 12, 19), (21, 25, 38), (34, 42, 68), (40, 48, 72)
 ACC, WHITE, DIM, GOLD = (255, 69, 58), (246, 248, 252), (138, 147, 170), (255, 196, 0)
 KEY = (255, 0, 255)
-VIZ_KEEP = 900
-VIZ_DECAY = 0.72
 FORYOU_SEEDS = 4
 FORYOU_TTL = 600
 CITIES = [
-    ("Tuyên Quang", 21.823, 105.214), ("Lào Cai", 21.705, 104.875), ("Thái Nguyên", 21.594, 105.848),
-    ("Phú Thọ", 21.323, 105.402), ("Bắc Ninh", 21.281, 106.197), ("Hưng Yên", 20.646, 106.051),
-    ("Hải Phòng", 20.845, 106.688), ("Ninh Bình", 20.254, 105.975), ("Quảng Trị", 17.468, 106.622),
-    ("Đà Nẵng", 16.054, 108.202), ("Quảng Ngãi", 15.121, 108.804), ("Gia Lai", 13.783, 109.219),
-    ("Khánh Hòa", 12.239, 109.197), ("Lâm Đồng", 11.940, 108.458), ("Đắk Lắk", 12.667, 108.038),
-    ("TP. Hồ Chí Minh", 10.823, 106.630), ("Đồng Nai", 10.957, 106.843), ("Tây Ninh", 10.536, 106.413),
-    ("Cần Thơ", 10.045, 105.747), ("Vĩnh Long", 10.254, 105.972), ("Đồng Tháp", 10.360, 106.360),
-    ("Cà Mau", 9.177, 105.152), ("An Giang", 10.012, 105.081), ("Hà Nội", 21.028, 105.854),
-    ("Huế", 16.464, 107.591), ("Lai Châu", 22.396, 103.458), ("Điện Biên", 21.386, 103.017),
-    ("Sơn La", 21.328, 103.914), ("Lạng Sơn", 21.854, 106.761), ("Quảng Ninh", 20.951, 107.080),
-    ("Thanh Hóa", 19.807, 105.776), ("Nghệ An", 18.679, 105.681), ("Hà Tĩnh", 18.343, 105.906),
-    ("Cao Bằng", 22.666, 106.258)]
+    ("An Giang", 10.012, 105.081), ("Bắc Ninh", 21.281, 106.197), ("Cà Mau", 9.177, 105.152),
+    ("Cần Thơ", 10.045, 105.747), ("Cao Bằng", 22.666, 106.258), ("Đà Nẵng", 16.054, 108.202),
+    ("Đắk Lắk", 12.667, 108.038), ("Điện Biên", 21.386, 103.017), ("Đồng Nai", 10.957, 106.843),
+    ("Đồng Tháp", 10.360, 106.360), ("Gia Lai", 13.783, 109.219), ("Hà Nội", 21.028, 105.854),
+    ("Hà Tĩnh", 18.343, 105.906), ("Hải Phòng", 20.845, 106.688), ("TP. Hồ Chí Minh", 10.823, 106.630),
+    ("Huế", 16.464, 107.591), ("Hưng Yên", 20.646, 106.051), ("Khánh Hòa", 12.239, 109.197),
+    ("Lai Châu", 22.396, 103.458), ("Lâm Đồng", 11.940, 108.458), ("Lạng Sơn", 21.854, 106.761),
+    ("Lào Cai", 21.705, 104.875), ("Nghệ An", 18.679, 105.681), ("Ninh Bình", 20.254, 105.975),
+    ("Phú Thọ", 21.323, 105.402), ("Quảng Ngãi", 15.121, 108.804), ("Quảng Ninh", 20.951, 107.080),
+    ("Quảng Trị", 17.468, 106.622), ("Sơn La", 21.328, 103.914), ("Tây Ninh", 10.536, 106.413),
+    ("Thái Nguyên", 21.594, 105.848), ("Thanh Hóa", 19.807, 105.776), ("Tuyên Quang", 21.823, 105.214),
+    ("Vĩnh Long", 10.254, 105.972),
+]
+CITY_DEFAULT = "TP. Hồ Chí Minh"
 FORECAST_DAYS = 6
 CLOCK_PAGES = 7
 PAGE_CLOCK, PAGE_WEATHER, PAGE_CALENDAR, PAGE_PC, PG_NEWS, PG_MONEY, PG_PHOTO = range(CLOCK_PAGES)
@@ -323,7 +326,7 @@ def radio_items():
         stations = [(str(x["name"]), str(x["url"])) for x in data
                     if str(x["url"]).startswith(("http://", "https://"))]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        print("[radio] radio.json bị lỗi, dùng danh sách mặc định:", e)
+        print("[radio] RADIO_data.json bị lỗi, dùng danh sách mặc định:", e)
         stations = RADIO_DEFAULT
     return [{"id": f"radio:{i}", "title": n, "channel": "Radio trực tiếp", "dur": 0, "url": u}
             for i, (n, u) in enumerate(stations)]
@@ -820,7 +823,7 @@ def _round_mask(w, h, r):
 
 TMASK = _round_mask(56, 32, 5)
 LMASK = _round_mask(128, 72, 8)
-ART = 100
+ART = 84
 AMASK = _round_mask(ART, ART, 10)
 THUMBS = {}
 THUMB_FAIL = {}
@@ -879,21 +882,71 @@ def battery_level(mv):
 def draw_battery(cv, right, y):
     lv = BATT[0]
     if lv is None:
-        return
-    f = font(10, True)
-    label = "USB" if lv == "usb" else f"{lv}%"
-    x = right - 22
-    col = WHITE if lv == "usb" or lv > 20 else ACC
-    cv.rr((x, y, x + 18, y + 10), 2, outline=DIM)
-    cv.rr((x + 19, y + 3, x + 21, y + 7), 0, fill=DIM)
-    fill = 14 if lv == "usb" else max(1, round(14 * lv / 100))
-    cv.rr((x + 2, y + 2, x + 2 + fill, y + 8), 1, fill=GOLD if lv == "usb" else col)
-    cv.text((x - 5 - tw(label, f), y - 2), label, f, col)
+        return 0
+    x = right - 25
+    usb = lv == "usb"
+    color = (52, 199, 89) if usb else ACC if lv <= 20 else WHITE
+    off = (105, 113, 134)
+    fw = 21 if usb else max(3, round(21 * lv / 100))
+    cv.rr((x, y, x + 21, y + 10), 3, fill=off)
+    cv.rr((x, y, x + fw, y + 10), min(3, fw // 2), fill=color)
+    cv.rr((x + 23, y + 3, x + 24, y + 7), 1, fill=color if fw >= 21 else off)
+    if usb:
+        cv.poly([(x + 12, y + 1), (x + 7, y + 6), (x + 10.5, y + 6),
+                 (x + 9, y + 10), (x + 15, y + 4.5), (x + 11, y + 4.5)], BG)
+    else:
+        f = font(9, True)
+        cv.q.append(lambda d, i: d.text((x + 11, y + 5.5), str(lv), font=f, fill=BG, anchor="mm"))
+    return 25
 
 
-def header(cv, title, right="", logo=False, chev=False):
+NET = [0]
+RSSI = [0, 0.0]
+
+
+def device_online():
+    return time.time() - RSSI[1] < 8
+
+
+def draw_status(cv):
+    bw = draw_battery(cv, W - 8, 7)
+    right = W - 8 - (bw + 6 if bw else 0)
+    cx, cy = right - 8, 18
+    off = (105, 113, 134)
+
+    def box(r):
+        return ((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2)
+
+    cv.bd.pieslice(box(4), 225, 315, fill=WHITE if NET[0] >= 1 else off)
+    for level, r in ((2, 7.5), (3, 11)):
+        cv.bd.arc(box(r), 225, 315, fill=WHITE if NET[0] >= level else off, width=5)
+    f = font(12, True)
+    now = time.strftime("%H:%M")
+    x = cx - 8 - 6 - tw(now, f)
+    cv.text((x, 5), now, f, WHITE)
+    return x
+
+
+def draw_speaker(cv, ix, my, volume):
+    cv.poly([(ix, my - 2), (ix + 3, my - 2), (ix + 7, my - 5),
+             (ix + 7, my + 5), (ix + 3, my + 2), (ix, my + 2)], WHITE)
+    if volume > 0:
+        cv.bd.arc(((ix + 6) * 2, (my - 4) * 2, (ix + 14) * 2, (my + 4) * 2),
+                  -50, 50, fill=WHITE, width=3)
+    else:
+        cv.line([(ix + 9, my - 3), (ix + 13, my + 3)], WHITE, 1.5)
+        cv.line([(ix + 13, my - 3), (ix + 9, my + 3)], WHITE, 1.5)
+
+
+def level_with_clock(f, sample):
+    box, ref = f.getbbox(sample), font(12, True).getbbox("00:00")
+    return round(5 + (ref[1] + ref[3] - box[1] - box[3]) / 2)
+
+
+def header(cv, title, right="", logo=False, chev=False, status=True):
     cv.rr((0, 0, W, 26), 0, fill=PANEL)
     cv.rr((0, 26, W, 26), 0, fill=LINE)
+    sl = draw_status(cv) if status else W
     x = 10
     if logo:
         cv.rr((8, 5, 30, 20), 5, fill=ACC)
@@ -904,9 +957,11 @@ def header(cv, title, right="", logo=False, chev=False):
         x = 22
     fh, fc = font(14, True), font(12)
     rw = tw(right, fc) if right else 0
-    cv.text((x, 3), fit(title, fh, W - x - 18 - rw), fh, WHITE)
+    if right and sl - 16 - rw - x - min(tw(title, fh), 90) < 0:
+        right, rw = "", 0
+    cv.text((x, 3), fit(title, fh, sl - x - 12 - (rw + 8 if rw else 0)), fh, WHITE)
     if right:
-        cv.text((W - 8 - rw, 5), right, fc, DIM)
+        cv.text((sl - 8 - rw, 5), right, fc, DIM)
 
 
 def toast_pill(cv, toast):
@@ -914,7 +969,7 @@ def toast_pill(cv, toast):
     toast = fit(toast, f, W - 60)
     w = tw(toast, f) + 24
     x0, x1 = (W - w) / 2, (W + w) / 2
-    cv.rr((x0, H - 32, x1, H - 8), 12, fill=(0, 0, 0, 230), outline=ACC)
+    cv.rr((x0, H - 32, x1, H - 8), 12, fill=(0, 0, 0), outline=ACC)
     cv.text((x0 + 12, H - 29), toast, f, WHITE)
 
 
@@ -928,15 +983,62 @@ def scrollbar(cv, y0, track, first, vis, n):
 
 
 @lru_cache(maxsize=64)
-def header_strip(title, right, chev):
+def header_strip(title, right, chev, stamp):
     top = Canvas()
     header(top, title, right, chev=chev)
     return top.done().crop((0, 0, W, 29))
 
 
 def pin_header(img, title, right, chev):
-    img.paste(header_strip(title, right, chev), (0, 0))
+    stamp = (time.strftime("%H:%M"), NET[0], BATT[0])
+    img.paste(header_strip(title, right, chev, stamp), (0, 0))
     return img
+
+
+EMPTY_INFO = {
+    "Yêu thích": ("star", "Chưa có yêu thích", "Đang phát: bấm núm, chọn Thêm vào yêu thích."),
+    "Hàng đợi": ("list", "Hàng đợi trống", "Giữ núm trên video, chọn Thêm vào hàng đợi."),
+    "Đã xem gần đây": ("clock", "Chưa xem gì", "Video bạn xem sẽ hiện ở đây."),
+    "Tìm gần đây": ("search", "Chưa tìm gì", "Từ khóa bạn tìm sẽ hiện ở đây."),
+    "Playlist đã lưu": ("list", "Chưa lưu playlist", "Mở danh sách phát rồi chọn Lưu playlist."),
+    "Radio": ("radio", "Chưa có đài nào", "Thêm đài vào file RADIO_data.json."),
+}
+
+
+def draw_empty(cv, m):
+    glyph, head, sub = EMPTY_INFO.get(m.title) or (
+        ("search", "Chưa có kết quả", "Hãy thử tìm kiếm gì đó.")
+        if m.title.startswith(("Tìm:", "Kết quả")) else ("list", getattr(m, "empty", "Trống"), ""))
+    cx, cy = W / 2, 70
+    cv.ell((cx - 30, cy - 30, cx + 30, cy + 30), fill=PANEL, outline=LINE, width=2)
+    if glyph == "star":
+        pts = [(cx + (20 if i % 2 == 0 else 8.4) * math.cos(math.pi / 2 + i * math.pi / 5),
+                cy + 2 - (20 if i % 2 == 0 else 8.4) * math.sin(math.pi / 2 + i * math.pi / 5))
+               for i in range(10)]
+        cv.line(pts + pts[:1], GOLD, 2.2)
+    elif glyph == "search":
+        cv.ell((cx - 11, cy - 11, cx + 3, cy + 3), outline=DIM, width=2.5)
+        cv.line([(cx + 2, cy + 2), (cx + 11, cy + 11)], DIM, 2.5)
+    elif glyph == "clock":
+        cv.ell((cx - 13, cy - 13, cx + 13, cy + 13), outline=DIM, width=2.5)
+        cv.line([(cx, cy - 8), (cx, cy), (cx + 6, cy + 3)], DIM, 2.5)
+    elif glyph == "radio":
+        cv.rr((cx - 14, cy - 6, cx + 14, cy + 12), 3, outline=DIM, width=2.5)
+        cv.ell((cx - 9, cy, cx - 1, cy + 8), outline=DIM, width=2)
+        cv.line([(cx - 8, cy - 6), (cx + 9, cy - 14)], DIM, 2)
+    else:
+        cv.line([(cx - 14, cy - 10), (cx + 14, cy - 10)], DIM, 2.5)
+        cv.line([(cx - 14, cy), (cx + 14, cy)], DIM, 2.5)
+        cv.line([(cx - 14, cy + 10), (cx + 4, cy + 10)], DIM, 2.5)
+    f = font(15, True)
+    cv.text(((W - tw(head, f)) / 2, 108), head, f, WHITE)
+    if sub:
+        fs = font(11)
+        s = fit(sub, fs, W - 30)
+        cv.text(((W - tw(s, fs)) / 2, 131), s, fs, DIM)
+
+
+LIST_ROW, LIST_HEAD = 27, 18
 
 
 def render_list(m, toast="", pos=None):
@@ -944,17 +1046,32 @@ def render_list(m, toast="", pos=None):
     n = len(m.entries)
     right = "Xoay để đổi · OK xong" if m.editing else f"{m.idx + 1}/{n}" if n else ""
     header(cv, m.title, right, chev=m.chev)
-    vis, rh, y0 = 5, 27, 31
+    y0, rh, view = 31, LIST_ROW, 5 * LIST_ROW
+    hs = [LIST_HEAD if e.head else rh for e in m.entries]
+    offs = [0]
+    for h in hs:
+        offs.append(offs[-1] + h)
+    total = offs[-1]
+
+    def offset(t):
+        i = max(0, min(n - 1, int(t)))
+        return offs[i] + (t - i) * hs[i]
+
     at = m.idx if pos is None else pos
-    first = max(0, min(at - vis // 2, n - vis))
-    base = int(first)
-    fl, fs = font(14), font(12)
+    scroll = max(0.0, min(offset(at) - 2 * rh, total - view)) if n else 0.0
+    fl, fs, fh = font(14), font(12), font(10, True)
     if n:
-        hy = round(y0 + (at - first) * rh)
+        hy = round(y0 + offset(at) - scroll)
         cv.rr((4, hy, W - 9, hy + rh - 3), 8, fill=SEL)
         cv.rr((4, hy + 5, 6, hy + rh - 8), 1, fill=ACC)
-    for i in range(base, min(n, base + vis + (first > base))):
-        e, y = m.entries[i], round(y0 + (i - first) * rh)
+    for i, e in enumerate(m.entries):
+        y = round(y0 + offs[i] - scroll)
+        if y > y0 + view or y + hs[i] < y0:
+            continue
+        if e.head:
+            cv.text((14, y + 3), e.label, fh, DIM)
+            cv.rr((14 + tw(e.label, fh) + 8, y + 10, W - 14, y + 10), 0, fill=LINE)
+            continue
         sel = i == m.idx
         x = 14
         if e.icon:
@@ -980,15 +1097,16 @@ def render_list(m, toast="", pos=None):
                 cv.text((W - 16 - sw, y + 5), sub, fs, DIM)
         cv.text((x, y + 3), fit(e.label, fl, W - 16 - x - sw - 8), fl, WHITE)
     if not n:
-        msg = getattr(m, "empty", "Trống")
-        cv.text(((W - tw(msg, font(14))) / 2, 90), msg, font(14), DIM)
-    scrollbar(cv, y0, vis * rh, round(first), vis, n)
+        draw_empty(cv, m)
+    if total > view:
+        th = max(10, int(view * view / total))
+        ty = y0 + int((view - th) * scroll / max(1, total - view))
+        cv.rr((W - 5, y0, W - 3, y0 + view), 1, fill=(255, 255, 255, 25))
+        cv.rr((W - 5, ty, W - 3, ty + th), 1, fill=(255, 255, 255, 140))
     if toast:
         toast_pill(cv, toast)
     img = cv.done()
-    if pos is not None:
-        pin_header(img, m.title, f"{m.idx + 1}/{n}", m.chev)
-    return img
+    return pin_header(img, m.title, right, m.chev)
 
 
 def render_videos(m, toast="", pos=None):
@@ -1016,17 +1134,20 @@ def render_videos(m, toast="", pos=None):
         if dur:
             fb, t = font(9, True), fmt_time(dur)
             w = tw(t, fb)
-            cv.rect((tx + 53 - w - 4, ty + 20, tx + 53, ty + 29), (0, 0, 0, 210))
+            cv.rect((tx + 53 - w - 4, ty + 20, tx + 53, ty + 29), (0, 0, 0, 0))
             cv.text((tx + 53 - w - 2, ty + 19), t, fb, WHITE)
+        if e.playing:
+            cv.rect((tx + 2, ty + 2, tx + 15, ty + 15), ACC)
+            cv.q.append(lambda d, i, px=tx, py=ty: d.polygon(
+                [(px + 6, py + 5), (px + 6, py + 12), (px + 12, py + 8.5)], fill=WHITE))
         x = 76
         right = W - 14 - (14 if e.fav else 0)
         cv.text((x, y + 2), fit(e.label, f1, right - x), f1, WHITE)
-        cv.text((x, y + 18), fit(e.sub, f2, W - 14 - x), f2, DIM)
+        cv.text((x, y + 18), fit(e.sub, f2, W - 14 - x), f2, ACC if e.playing else DIM)
         if e.fav:
             star(cv, W - 20, y + 10, 5.5, GOLD)
     if not n:
-        msg = getattr(m, "empty", "Trống")
-        cv.text(((W - tw(msg, font(14))) / 2, 90), msg, font(14), DIM)
+        draw_empty(cv, m)
     scrollbar(cv, y0, vis * rh, round(first), vis, n)
     if toast:
         toast_pill(cv, toast)
@@ -1037,56 +1158,44 @@ def render_videos(m, toast="", pos=None):
 
 
 def grid_cell(i, n, cols=4):
-    r, c = divmod(i, cols)
-    k = n - r * cols
-    if r == (n - 1) // cols and k < cols and cols % k == 0:
-        s = cols // k
-        return c * s, s
-    return c, 1
+    return i % cols, 1
 
 
-def render_grid(m, toast="", pos=None, pop=0.0):
+def render_grid(m, toast="", pos=None):
     cv = Canvas()
     header(cv, m.title, "", logo=True)
-    draw_battery(cv, W - 8, 8)
     n = len(m.entries)
     cols, tw_, th_, gap, y0 = 4, 75, 66, 4, 31
     rows = (n + cols - 1) // cols
     sel_row = m.idx // cols
     top = max(0, min(sel_row - 1, rows - 2)) if rows > 2 else 0
     fl, fb = font(11, True), font(9, True)
-    vis = [i for r in range(2) for i in range((top + r) * cols, min(n, (top + r + 1) * cols))]
+    vis = range(top * cols, min(n, (top + 2) * cols))
+
+    def box(col, row):
+        return 4 + col * (tw_ + gap), y0 + (row - top) * (th_ + gap)
+
     for i in vis:
-        c, s = grid_cell(i, n, cols)
-        x, y = 4 + c * (tw_ + gap), y0 + (i // cols - top) * (th_ + gap)
-        cv.rr((x, y, x + s * tw_ + (s - 1) * gap - 1, y + th_ - 1), 11, fill=PANEL)
+        x, y = box(i % cols, i // cols)
+        cv.rr((x, y, x + tw_ - 1, y + th_ - 1), 11, fill=PANEL)
     if n:
-        if pos is None:
-            col, span = grid_cell(m.idx, n, cols)
-            row = sel_row
-        else:
-            col, row, span = pos
-        hx, hy = 4 + col * (tw_ + gap), y0 + (row - top) * (th_ + gap)
-        cv.rr((hx, hy, hx + span * tw_ + (span - 1) * gap - 1, hy + th_ - 1), 11,
-              fill=SEL, outline=ACC, width=2)
+        col, row = (m.idx % cols, sel_row) if pos is None else pos[:2]
+        x, y = box(col, row)
+        cv.rr((x, y, x + tw_ - 1, y + th_ - 1), 11, fill=SEL, outline=ACC, width=2)
     for i in vis:
         e = m.entries[i]
-        c, s = grid_cell(i, n, cols)
-        w = s * tw_ + (s - 1) * gap
-        x, y = 4 + c * (tw_ + gap), y0 + (i // cols - top) * (th_ + gap)
+        x, y = box(i % cols, i // cols)
         sel = i == m.idx
-        cx, cy = x + w / 2, y + 21
+        cx, cy = x + tw_ / 2, y + 21
         rad = 13
-        if sel:
-            rad, cy = 13 + 4 * pop, cy - 2 * pop
         cv.ell((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 69, 58, 80) if sel else (255, 255, 255, 14))
         icon(cv, e.icon or "play", cx, cy, WHITE if sel else DIM)
-        for k, line in enumerate(wrap(e.label, fl, w - 8, 2)):
-            cv.text((x + (w - tw(line, fl)) / 2, y + 38 + k * 13), line, fl, WHITE if sel else (205, 211, 226))
+        for k, line in enumerate(wrap(e.label, fl, tw_ - 8, 2)):
+            cv.text((x + (tw_ - tw(line, fl)) / 2, y + 38 + k * 13), line, fl, WHITE if sel else (205, 211, 226))
         if e.sub:
             bw = tw(e.sub, fb) + 8
-            cv.rr((x + w - bw - 4, y + 4, x + w - 4, y + 16), 6, fill=ACC if sel else LINE)
-            cv.text((x + w - bw, y + 4), e.sub, fb, WHITE)
+            cv.rr((x + tw_ - bw - 4, y + 4, x + tw_ - 4, y + 16), 6, fill=ACC if sel else LINE)
+            cv.text((x + tw_ - bw, y + 4), e.sub, fb, WHITE)
     if rows > 2:
         track = 2 * th_ + gap
         th = max(12, track * 2 // rows)
@@ -1098,7 +1207,77 @@ def render_grid(m, toast="", pos=None, pop=0.0):
     return cv.done()
 
 
+def power_glyph(cv, cx, cy, r, col, w):
+    cv.bd.arc(((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2), -50, 230,
+              fill=col, width=int(w * 2))
+    cv.line([(cx, cy - r - 2), (cx, cy)], col, w)
+
+
+def render_power(m, toast=""):
+    cv = Canvas()
+    draw_status(cv)
+    ft, fl, fh, f2 = font(17, True), font(12, True), font(11), font(12)
+    sub = getattr(m, "sub", "")
+    dy = 10 if sub else 0
+    cv.text(((W - tw(m.title, ft)) / 2, 8), m.title, ft, WHITE)
+    if sub:
+        s = fit(sub, f2, W - 40)
+        cv.text(((W - tw(s, f2)) / 2, 30), s, f2, DIM)
+    n = len(m.entries)
+    gap = 95 if n >= 3 else 110
+    cy = 76 + dy
+    for i, e in enumerate(m.entries):
+        cx = W / 2 + (i - (n - 1) / 2) * gap
+        sel = i == m.idx
+        r = 29 if sel else 27
+        box = (cx - r, cy - r, cx + r, cy + r)
+        if sel and e.icon in ("power", "trash"):
+            cv.ell(box, fill=ACC)
+        elif sel:
+            cv.ell(box, fill=SEL, outline=ACC, width=2.5)
+        else:
+            cv.ell(box, fill=PANEL, outline=LINE, width=1)
+        col = WHITE if sel else DIM
+        if e.icon == "close":
+            cv.line([(cx - 8, cy - 8), (cx + 8, cy + 8)], col, 2.5)
+            cv.line([(cx + 8, cy - 8), (cx - 8, cy + 8)], col, 2.5)
+        elif e.icon == "screen":
+            cv.rr((cx - 10, cy - 10, cx + 10, cy + 4), 3, outline=col, width=2)
+            cv.line([(cx, cy + 4), (cx, cy + 9)], col, 2)
+            cv.line([(cx - 5, cy + 9), (cx + 5, cy + 9)], col, 2)
+        elif e.icon == "trash":
+            cv.line([(cx - 9, cy - 7), (cx + 9, cy - 7)], col, 2)
+            cv.line([(cx - 3, cy - 7), (cx - 3, cy - 10), (cx + 3, cy - 10), (cx + 3, cy - 7)], col, 2)
+            cv.line([(cx - 7, cy - 4), (cx - 5, cy + 11), (cx + 5, cy + 11), (cx + 7, cy - 4)], col, 2)
+        else:
+            power_glyph(cv, cx, cy + 1, 10, col, 2.5)
+        cv.text((cx - tw(e.label, fl) / 2, 114 + dy), e.label, fl, WHITE if sel else DIM)
+    hint = "Xoay để chọn · Bấm núm để xác nhận"
+    cv.text(((W - tw(hint, fh)) / 2, H - 20), hint, fh, DIM)
+    if toast:
+        toast_pill(cv, toast)
+    return cv.done()
+
+
+def render_power_off(phase=0.0):
+    cv = Canvas()
+    cx, cy = W / 2, 62
+    box = (cx - 32, cy - 32, cx + 32, cy + 32)
+    cv.ell(box, fill=PANEL)
+    cv.ell(box, outline=LINE, width=3)
+    a = -90 + phase * 360
+    cv.bd.arc((box[0] * 2, box[1] * 2, box[2] * 2, box[3] * 2), a, a + 240, fill=ACC, width=6)
+    power_glyph(cv, cx, cy + 1, 13, WHITE, 3)
+    f1, f2 = font(17, True), font(12)
+    t1, t2 = "Đang tắt thiết bị…", "Bấm núm để bật lại"
+    cv.text(((W - tw(t1, f1)) / 2, 105), t1, f1, WHITE)
+    cv.text(((W - tw(t2, f2)) / 2, 131), t2, f2, DIM)
+    return cv.done()
+
+
 def render_menu(m, toast="", pos=None):
+    if m.kind == "power":
+        return render_power(m, toast)
     if m.kind == "grid":
         return render_grid(m, toast, pos)
     if m.kind == "video":
@@ -1108,7 +1287,7 @@ def render_menu(m, toast="", pos=None):
 
 def render_keyboard(kb):
     cv = Canvas()
-    header(cv, kb.title, "OK gõ · giữ OK tìm", chev=True)
+    header(cv, kb.title, "", chev=True)
     cv.rr((6, 28, W - 6, 46), 6, fill=PANEL, outline=LINE)
     f, txt = font(13), kb.text
     while txt and tw(txt, f) > W - 36:
@@ -1116,6 +1295,9 @@ def render_keyboard(kb):
     cv.text((14, 29), txt, f, WHITE)
     cx = 15 + tw(txt, f)
     cv.line([(cx, 31), (cx, 43)], ACC, 2)
+    fk, keys = font(10), "Back: xóa · Home: cách · giữ núm: tìm"
+    if cx + 8 < W - 12 - tw(keys, fk):
+        cv.text((W - 12 - tw(keys, fk), 31), keys, fk, DIM)
     fs, sw = font(11), (W - 8) / SUGGEST_N
     for c, s in enumerate(kb.sug):
         x, on = 4 + c * sw, kb.r == kb.SUG and kb.c == c
@@ -1141,7 +1323,7 @@ def render_keyboard(kb):
 
 def render_web(url, pin):
     cv = Canvas()
-    cv.rr((0, 0, W, 3), 0, fill=ACC)
+    draw_status(cv)
     f1, f2, f3 = font(15, True), font(12), font(11)
     x = 12
     if qrcode:
@@ -1157,8 +1339,8 @@ def render_web(url, pin):
         cv.paste(small.resize((side, side), Image.NEAREST).convert("RGB"), (10, (H - side) // 2))
         x = 10 + side + 12
     maxw = W - x - 8
-    cv.text((x, 16), fit("Quét để mở" if qrcode else "Điều khiển web", f1, maxw), f1, WHITE)
-    y = 46
+    cv.text((x, 24), fit("Quét để mở" if qrcode else "Điều khiển web", f1, maxw), f1, WHITE)
+    y = 52
     for part in (url.replace("http://", ""), f"Mã PIN: {pin}" if pin else ""):
         if part:
             cv.text((x, y), fit(part, f2, maxw), f2, (220, 225, 238))
@@ -1169,24 +1351,130 @@ def render_web(url, pin):
     return cv.done()
 
 
-def render_message(title, text, hint="Bấm nút bất kỳ để quay lại"):
+MSG_KINDS = {
+    "error": (ACC, (255, 69, 58, 46)),
+    "warn": (GOLD, (255, 196, 0, 40)),
+    "info": ((80, 160, 255), (80, 160, 255, 46)),
+    "empty": (DIM, (255, 255, 255, 15)),
+    "loading": (ACC, (255, 255, 255, 15)),
+}
+
+
+def msg_kind(title):
+    t = title.lower()
+    if t.endswith("…"):
+        return "loading"
+    if any(k in t for k in ("lỗi", "không phát được")):
+        return "error"
+    if any(k in t for k in ("không có", "hết danh sách", "chưa có")):
+        return "empty"
+    if "thiếu" in t:
+        return "warn"
+    return "info"
+
+
+def msg_icon(cv, kind, cx, cy, r):
+    col, bg = MSG_KINDS[kind]
+    k = r / 24
+    cv.ell((cx - r, cy - r, cx + r, cy + r), fill=bg)
+    if kind == "loading":
+        cv.ell((cx - r, cy - r, cx + r, cy + r), outline=LINE, width=3)
+        cv.bd.arc(((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2), -90, 150, fill=ACC, width=6)
+        return
+    cv.ell((cx - r, cy - r, cx + r, cy + r), outline=LINE if kind == "empty" else col, width=2)
+    if kind in ("error", "warn"):
+        cv.line([(cx, cy - 11 * k), (cx, cy + 3 * k)], col, 3)
+        cv.ell((cx - 2, cy + 7 * k, cx + 2, cy + 11 * k), fill=col)
+    elif kind == "info":
+        cv.ell((cx - 2, cy - 12 * k, cx + 2, cy - 8 * k), fill=col)
+        cv.line([(cx, cy - 4 * k), (cx, cy + 9 * k)], col, 3)
+    else:
+        cv.ell((cx - 10 * k, cy - 10 * k, cx + 4 * k, cy + 4 * k), outline=col, width=2.5)
+        cv.line([(cx + 3 * k, cy + 3 * k), (cx + 10 * k, cy + 10 * k)], col, 2.5)
+
+
+def render_message(title, text, hint="Bấm nút bất kỳ để quay lại", kind=None):
+    kind = kind or msg_kind(title)
     cv = Canvas()
-    cv.rr((0, 0, W, 3), 0, fill=ACC)
-    cv.rr((10, 36, W - 10, H - 28), 12, fill=PANEL)
-    f1, f2, f3 = font(17, True), font(12), font(11)
-    cv.text(((W - tw(fit(title, f1, W - 20), f1)) / 2, 8), fit(title, f1, W - 20), f1, WHITE)
-    lines = []
-    for para in str(text).split("\n"):
-        lines += wrap(para, f2, W - 44, 3)
-    for i, l in enumerate(lines[:6]):
-        cv.text((22, 44 + i * 16), l, f2, (220, 225, 238))
+    draw_status(cv)
+    f1, f2, f3, fb = font(17, True), font(12), font(11), font(15, True)
+    paras = [p.strip() for p in str(text).split("\n") if p.strip()]
+    rows = [p.split(": ", 1) for p in paras if ": " in p]
+    if kind == "info" and paras and len(rows) == len(paras) and len(rows) <= 3:
+        msg_icon(cv, kind, W / 2, 26, 14)
+        t = fit(title, fb, W - 20)
+        cv.text(((W - tw(t, fb)) / 2, 46), t, fb, WHITE)
+        cv.rr((14, 68, W - 14, 68 + 16 + 20 * len(rows)), 10, fill=PANEL)
+        for i, (k, v) in enumerate(rows):
+            y = 76 + i * 20
+            cv.text((26, y), k, f2, DIM)
+            v = fit(v, f2, W - 52 - tw(k, f2) - 12)
+            cv.text((W - 26 - tw(v, f2), y), v, f2, (220, 225, 238))
+    elif kind == "warn":
+        msg_icon(cv, kind, W / 2, 26, 14)
+        t = fit(title, fb, W - 20)
+        cv.text(((W - tw(t, fb)) / 2, 46), t, fb, WHITE)
+        lines = []
+        for p in paras:
+            lines += wrap(p, f2, W - 52, 2)
+        lines = lines[:4]
+        cv.rr((14, 68, W - 14, 68 + 14 + 15 * len(lines)), 10, fill=PANEL)
+        for i, l in enumerate(lines):
+            cv.text((26, 75 + i * 15), l, f2, (220, 225, 238))
+    else:
+        msg_icon(cv, kind, W / 2, 44, 24)
+        t = fit(title, f1, W - 20)
+        cv.text(((W - tw(t, f1)) / 2, 79), t, f1, WHITE)
+        if kind == "empty" and title.lower().startswith("không có kết quả") and paras:
+            q = fit("“" + paras[0] + "”", f2, W - 80)
+            w = tw(q, f2) + 24
+            cv.rr(((W - w) / 2, 105, (W + w) / 2, 127), 11, fill=PANEL, outline=LINE)
+            cv.text(((W - tw(q, f2)) / 2, 108), q, f2, (220, 225, 238))
+            if hint == "Bấm nút bất kỳ để quay lại":
+                hint = "Thử từ khóa khác"
+        else:
+            lines = []
+            for p in paras:
+                lines += wrap(p, f2, W - 44, 2)
+            for i, l in enumerate(lines[:3]):
+                cv.text(((W - tw(l, f2)) / 2, 104 + i * 14), l, f2, (205, 211, 226))
+    if hint:
+        cv.text(((W - tw(hint, f3)) / 2, H - 20), hint, f3, DIM)
+    return cv.done()
+
+
+SK_A, SK_B = (30, 37, 60), (46, 56, 88)
+SK_LA, SK_LB = (23, 28, 46), (34, 41, 66)
+
+
+def mix(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def render_searching(title, phase=0.0):
+    cv = Canvas()
+    cv.rr((0, 0, W, 26), 0, fill=PANEL)
+    cv.rr((0, 26, W, 26), 0, fill=LINE)
+    sl = draw_status(cv)
+    icon(cv, "search", 16, 12, ACC)
+    f = font(13, True)
+    cv.text((30, 4), fit(title, f, sl - 40), f, WHITE)
+    for i, (w1, w2) in enumerate(((190, 110), (160, 90), (200, 120))):
+        y = 36 + i * 38
+        t = 0.5 + 0.5 * math.sin(phase * 2 * math.pi - i * 0.9)
+        c, l = mix(SK_A, SK_B, t), mix(SK_LA, SK_LB, t)
+        cv.rr((12, y, 67, y + 31), 5, fill=c)
+        cv.rr((78, y + 3, 78 + w1, y + 11), 4, fill=c)
+        cv.rr((78, y + 19, 78 + w2, y + 25), 3, fill=l)
+    f3 = font(11)
+    hint = "Bấm núm để hủy"
     cv.text(((W - tw(hint, f3)) / 2, H - 20), hint, f3, DIM)
     return cv.done()
 
 
 def render_loading(item, music=False):
     cv = Canvas()
-    cv.rr((0, 0, W, 3), 0, fill=ACC)
+    draw_status(cv)
     tx, ty, tw_, th_ = 14, 46, 128, 72
 
     th = get_thumb(item["id"])
@@ -1224,7 +1512,9 @@ def render_hud(item, pos, paused, preview=False):
     cv = Canvas(W, HUD_H, (12, 14, 24))
     cv.rr((0, 0, W, 0), 0, fill=LINE)
     ft, fs = font(12, True), font(12)
-    cv.text((10, 3), fit(item.get("title", ""), ft, W - 20), ft, WHITE)
+    used = draw_battery(cv, W - 8, 5)
+    right = W - 8 - (used + 8 if used else 0)
+    cv.text((10, 3), fit(item.get("title", ""), ft, right - 10), ft, WHITE)
     y = 29
     if paused:
         cv.poly([(10, y - 6.5), (10, y + 6.5), (21, y)], WHITE)
@@ -1262,43 +1552,58 @@ def music_art(vid):
     return a
 
 
-def render_music(item, pos, paused, preview, volume, note="", buffering=False, bars=None):
-    cv = Canvas()
-    cv.rr((0, 0, W, 3), 0, fill=ACC)
-    ax, ay = 12, 14
+def render_music_top(item, paused, volume, note, buffering):
+    cv = Canvas(W, MUSIC_SPLIT)
+    ax, ay = 12, 12
     art = music_art(item["id"])
     if art:
         cv.paste(art, (ax, ay), AMASK)
     else:
         c = ART / 2
         cv.rr((ax, ay, ax + ART - 1, ay + ART - 1), 10, fill=PANEL)
-        cv.ell((ax + c - 22, ay + c - 22, ax + c + 22, ay + c + 22), fill=(255, 255, 255, 14))
+        cv.ell((ax + c - 20, ay + c - 20, ax + c + 20, ay + c + 20), fill=(255, 255, 255, 14))
         icon(cv, "note", ax + c, ay + c, DIM)
-    x = ax + ART + 14
-    maxw = W - x - 10
+    sl = draw_status(cv)
+    x = ax + ART + 12
+    maxw = W - x - 12
     f0, f1, f2, f3 = font(10, True), font(15, True), font(12), font(11)
     if note:
-        cv.text((x, ay - 3), fit(note, font(11, True), maxw), font(11, True), GOLD)
+        fn = font(11, True)
+        cv.text((x, level_with_clock(fn, "ANG")), fit(note, fn, sl - x - 8), fn, GOLD)
     else:
         status = "ĐANG ĐỆM…" if buffering else ("TẠM DỪNG" if paused else "ĐANG PHÁT")
-        cv.text((x, ay - 2), status, f0, GOLD if (paused or buffering) else ACC)
-        draw_battery(cv, W - 10, ay - 1)
-    y = ay + 13
+        cv.text((x, level_with_clock(f0, "ANG")), status, f0, GOLD if (paused or buffering) else ACC)
+    y = ay + 14
     for l in wrap(item.get("title", ""), f1, maxw, 2):
         cv.text((x, y), l, f1, WHITE)
         y += 19
     ch = item.get("channel", "")
     if ch:
         cv.text((x, y + 2), fit(ch, f2, maxw), f2, DIM)
-    vy = ay + ART - 12
-    cv.poly([(x, vy + 3), (x + 3, vy + 3), (x + 7, vy), (x + 7, vy + 10), (x + 3, vy + 7), (x, vy + 7)], DIM)
-    cv.text((x + 12, vy - 2), "Tắt tiếng" if volume <= 0 else f"{volume}%", f3, DIM)
-    for i in range(VIZ_BARS):
-        hgt = 3 + int(bars[i] * 13) if bars else 3
-        bx = W - 12 - (VIZ_BARS - i) * 6
-        cv.rr((bx, vy + 10 - hgt, bx + 3, vy + 10), 1, fill=ACC if bars else LINE)
+    vy = ay + ART - 6
+    label = f"{volume}%"
+    draw_speaker(cv, x, vy, volume)
+    cv.text((W - 12 - tw(label, f2), vy - 8), label, f2, WHITE)
+    b0, b1 = x + 22, W - 20 - tw("100%", f2)
+    cv.rr((b0, vy - 2, b1, vy + 2), 2, fill=(70, 78, 104))
+    if volume > 0:
+        cv.rr((b0, vy - 2, b0 + max(4, (b1 - b0) * volume / 100), vy + 2), 2, fill=WHITE)
+    return cv.done()
+
+
+def render_music_bottom(item, pos, paused, preview):
+    oy = MUSIC_SPLIT
+    cv = Canvas(W, H - oy)
+    f2 = font(12)
+    n = VIZ_BARS
+    base, x0, span = 130 - oy, 12, W - 24
+    pitch = span / n
+    bw_ = pitch * 0.58
+    for i in range(n):
+        bx = x0 + i * pitch + (pitch - bw_) / 2
+        cv.rr((bx, base - 2, bx + bw_, base), 1, fill=LINE)
     dur = item.get("dur") or 0
-    by, bx0, bx1 = 136, 12, W - 12
+    by, bx0, bx1 = 138 - oy, 12, W - 12
     live = is_radio(item)
     cv.rr((bx0, by - 2, bx1, by + 2), 2, fill=ACC if live else (70, 78, 104))
     if dur:
@@ -1308,13 +1613,31 @@ def render_music(item, pos, paused, preview, volume, note="", buffering=False, b
     tot = "TRỰC TIẾP" if live else fmt_time(dur) if dur else "--:--"
     cv.text((bx0, by + 7), fmt_time(pos), f2, GOLD if preview else WHITE)
     cv.text((bx1 - tw(tot, f2), by + 7), tot, f2, (205, 211, 226))
-    cx, cy = W / 2, by + 20
+    cx, cy = W / 2, by + 15
     if paused:
         cv.poly([(cx - 5, cy - 7), (cx - 5, cy + 7), (cx + 8, cy)], WHITE)
     else:
         cv.rr((cx - 6, cy - 7, cx - 2, cy + 7), 1, fill=WHITE)
         cv.rr((cx + 2, cy - 7, cx + 6, cy + 7), 1, fill=WHITE)
     return cv.done()
+
+
+MUSIC_TOP = {}
+
+
+def render_music(item, pos, paused, preview, volume, note="", buffering=False):
+    key = (item["id"], item.get("title"), item.get("channel"), paused, volume, note,
+           buffering, THUMB_VER[0], BATT[0], NET[0], time.strftime("%H:%M"))
+    top = MUSIC_TOP.get(key)
+    if top is None:
+        top = render_music_top(item, paused, volume, note, buffering)
+        if len(MUSIC_TOP) > 8:
+            MUSIC_TOP.clear()
+        MUSIC_TOP[key] = top
+    img = Image.new("RGB", (W, H), BG)
+    img.paste(top, (0, 0))
+    img.paste(render_music_bottom(item, pos, paused, preview), (0, MUSIC_SPLIT))
+    return img
 
 
 def render_toast(text):
@@ -1373,27 +1696,6 @@ def fetch_segments(vid, cats):
         raise
 
 
-@lru_cache(maxsize=64)
-def viz_plan(n, rate):
-    freqs = np.fft.rfftfreq(n, 1.0 / rate)
-    edges = np.geomspace(60.0, min(8000.0, rate / 2.0 - 1.0), VIZ_BARS + 1)
-    pos = np.searchsorted(freqs, edges).tolist()
-    spans = [(a, max(b, a + 1)) for a, b in zip(pos[:-1], pos[1:])]
-    return np.hanning(n).astype(np.float32), spans
-
-def spectrum(pcm, rate):
-    n = min(len(pcm) // 2, 2048)
-    if n < 256:
-        return None
-    a = np.frombuffer(pcm, dtype="<i2", count=n, offset=len(pcm) - 2 * n).astype(np.float32) / 32768.0
-    win, spans = viz_plan(n, rate)
-    mag = np.abs(np.fft.rfft(a * win)) / (n / 4.0)
-    out = []
-    for i, (lo, hi) in enumerate(spans):
-        v = float(mag[lo:hi].max(initial=0.0))
-        db = 20.0 * math.log10(v + 1e-6) + i * 1.5
-        out.append(min(1.0, max(0.0, (db + 60.0) / 45.0)))
-    return out
 def channel_of(vid):
     got = CHANNELS.get(vid)
     if got:
@@ -1472,52 +1774,64 @@ def centered(cv, y, text, f, fill):
 
 def render_clock(t, w, city):
     cv = Canvas()
-    cv.rr((0, 0, W, 3), 0, fill=ACC)
-    ft, fd, fb, fm, fs = font(56, True), font(14), font(24, True), font(14), font(12)
+    ft, fd, fs, fb, fm = font(56, True), font(14), font(12), font(18, True), font(12, True)
     draw_battery(cv, W - 8, 9)
     centered(cv, 3, f"{t.tm_hour:02d}:{t.tm_min:02d}", ft, WHITE)
     centered(cv, 66, f"{WEEKDAYS[t.tm_wday]}, {t.tm_mday:02d}/{t.tm_mon:02d}/{t.tm_year}", fd, (205, 211, 226))
     ld, lm, ly, leap = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
     lunar = f"Âm lịch {ld}/{lm}{' nhuận' if leap else ''} {year_name(ly)}"
     special = holiday_of(t.tm_mday, t.tm_mon, t.tm_year) or ("Mùng 1" if ld == 1 else "Rằm" if ld == 15 else "")
-    centered(cv, 85, fit(f"{lunar} · {special}" if special else lunar, fs, W - 16), fs, GOLD)
-    cv.rr((20, 105, W - 20, 105), 0, fill=LINE)
+    text = fit(f"{lunar} · {special}" if special else lunar, fs, W - 60)
+    pw = tw(text, fs) + 24
+    cv.rr(((W - pw) / 2, 88, (W + pw) / 2, 106), 9, fill=(255, 196, 0, 36))
+    cv.text(((W - pw) / 2 + 12, 89), text, fs, GOLD)
+    cv.rr((14, 116, W - 14, 157), 10, fill=PANEL)
     if w:
-        weather_icon(cv, w["code"], 38, 128)
+        weather_icon(cv, w["code"], 38, 136)
         tt = f"{round(w['t'])}°C"
-        cv.text((72, 108), tt, fb, WHITE)
-        cv.text((72 + tw(tt, fb) + 10, 115), wmo_text(w["code"]), fm, DIM)
-        cv.text((72, 140), f"{CITIES[city][0]}  ·  {round(w['lo'])}° – {round(w['hi'])}°", fs, DIM)
+        cv.text((62, 119), tt, fb, WHITE)
+        cv.text((62, 140), wmo_text(w["code"]), fs, DIM)
+        name = fit(CITIES[city][0], fm, 150)
+        rng = f"{round(w['lo'])}° – {round(w['hi'])}°"
+        cv.text((W - 24 - tw(name, fm), 121), name, fm, (205, 211, 226))
+        cv.text((W - 24 - tw(rng, fs), 140), rng, fs, DIM)
     else:
-        centered(cv, 124, f"{CITIES[city][0]} · đang lấy thời tiết…", fm, DIM)
+        centered(cv, 128, f"{CITIES[city][0]} · đang lấy thời tiết…", fs, DIM)
     page_dots(cv, PAGE_CLOCK)
     return cv.done()
 
 
 def render_forecast(w, city):
     cv = Canvas()
-    header(cv, f"Thời tiết {CITIES[city][0]}")
-    fm, fb, fs = font(12, True), font(14, True), font(11)
+    header(cv, f"Thời tiết {CITIES[city][0]}", f"{FORECAST_DAYS} ngày")
     days = (w or {}).get("days") or []
     if not days:
         centered(cv, 82, "Đang lấy dự báo…", font(14), DIM)
-    cw = W / FORECAST_DAYS
-    for i, d in enumerate(days[:FORECAST_DAYS]):
-        y, m, day = map(int, d["date"].split("-"))
-        cx = cw * i + cw / 2
-        name = "Nay" if i == 0 else ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][date(y, m, day).weekday()]
-        if i == 0:
-            cv.rr((cw * i + 2, 30, cw * (i + 1) - 2, 156), 8, fill=PANEL)
-
-        def mid(yy, s, f, fill):
-            cv.text((cx - tw(s, f) / 2, yy), s, f, fill)
-        mid(33, name, fm, WHITE)
-        mid(48, f"{day}/{m}", fs, DIM)
-        weather_icon(cv, d["code"], cx, 82)
-        mid(104, f"{round(d['hi'])}°", fb, WHITE)
-        mid(122, f"{round(d['lo'])}°", fm, DIM)
-        if d.get("rain") is not None:
-            mid(139, f"{round(d['rain'])}%", fs, (90, 160, 255))
+    else:
+        f34, fb, fs = font(34, True), font(12, True), font(12)
+        blue = (90, 160, 255)
+        cv.rr((8, 32, 120, 157), 12, fill=SEL)
+        weather_icon(cv, w["code"], 64, 58)
+        tt = f"{round(w['t'])}°"
+        cv.text((64 - tw(tt, f34) / 2, 78), tt, f34, WHITE)
+        cond = wmo_text(w["code"])
+        cv.text((64 - tw(cond, fs) / 2, 121), cond, fs, (205, 211, 226))
+        if days[0].get("rain") is not None:
+            rt = f"Mưa {round(days[0]['rain'])}%"
+            cv.text((64 - tw(rt, fs) / 2, 138), rt, fs, blue)
+        for i, d in enumerate(days[1:FORECAST_DAYS]):
+            y = 34 + i * 25
+            yy, mm, dd = map(int, d["date"].split("-"))
+            name = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][date(yy, mm, dd).weekday()]
+            cv.text((130, y), name, fb, WHITE)
+            col = GOLD if d["code"] <= 1 else (200, 208, 225) if d["code"] < 51 else blue
+            cv.ell((158, y + 4, 168, y + 14), fill=col)
+            if d.get("rain") is not None:
+                cv.rr((178, y + 7, 232, y + 11), 2, fill=LINE)
+                cv.rr((178, y + 7, 178 + max(3, 54 * d["rain"] / 100), y + 11), 2, fill=blue)
+            lo, hi = f"{round(d['lo'])}°", f"{round(d['hi'])}°"
+            cv.text((W - 8 - tw(lo, fs), y), lo, fs, DIM)
+            cv.text((W - 8 - tw(lo, fs) - 6 - tw(hi, fs), y), hi, fs, WHITE)
     page_dots(cv, PAGE_WEATHER)
     return cv.done()
 
@@ -1529,7 +1843,12 @@ def render_calendar(t, offset):
     first = date(year, month, 1)
     count = (date(year + month // 12, month % 12 + 1, 1) - first).days
     ft, fh, fd, fl = font(13, True), font(10, True), font(12, True), font(8)
-    centered(cv, 1, f"Tháng {month}/{year}", ft, WHITE)
+    draw_status(cv)
+    title = f"Tháng {month}/{year}"
+    cv.text((10, 1), title, ft, WHITE)
+    ax = 10 + tw(title, ft) + 16
+    cv.poly([(ax, 9), (ax + 6, 5), (ax + 6, 13)], DIM)
+    cv.poly([(ax + 26, 9), (ax + 20, 5), (ax + 20, 13)], DIM)
     cw = W / 7
     for i, name in enumerate(["T2", "T3", "T4", "T5", "T6", "T7", "CN"]):
         cv.text((cw * i + (cw - tw(name, fh)) / 2, 19), name, fh, ACC if i == 6 else DIM)
@@ -1541,17 +1860,22 @@ def render_calendar(t, offset):
         hol = holiday_of(day, month, year)
         today = offset == 0 and day == t.tm_mday
         if today:
-            cv.rr((x + 2, y, x + cw - 2, y + 18), 5, fill=SEL, outline=ACC)
+            cv.rr((x + 2, y, x + cw - 2, y + 18), 6, fill=ACC)
             note = hol
-        cv.text((x + 8, y + 1), str(day), fd, ACC if hol else WHITE)
+        num = WHITE if today else (255, 107, 97) if hol or col == 6 else WHITE
+        cv.text((x + 8, y + 1), str(day), fd, num)
         lunar = f"{ld}/{lm}" if ld == 1 else str(ld)
-        cv.text((x + cw - 5 - tw(lunar, fl), y + 6), lunar, fl, GOLD if ld in (1, 15) else DIM)
+        lc = (255, 232, 228) if today else GOLD if ld in (1, 15) else DIM
+        cv.text((x + cw - 5 - tw(lunar, fl), y + 6), lunar, fl, lc)
     if offset:
-        note = "Nhấn + xoay để đổi tháng"
+        note = "Giữ núm và xoay để đổi tháng"
     else:
         ld, lm, ly, _ = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
         note = note or f"Hôm nay âm lịch {ld}/{lm} {year_name(ly)}"
-    centered(cv, 146, fit(note, fh, W - 16), fh, GOLD)
+    note = fit(note, fh, W - 60)
+    pw = tw(note, fh) + 20
+    cv.rr(((W - pw) / 2, 146, (W + pw) / 2, 159), 6, fill=(255, 196, 0, 36))
+    cv.text(((W - pw) / 2 + 10, 146), note, fh, GOLD)
     page_dots(cv, PAGE_CALENDAR)
     return cv.done()
 
@@ -1563,27 +1887,38 @@ def fmt_rate(v):
 def render_pc(st, hist):
     cv = Canvas()
     header(cv, "Máy tính", socket.gethostname()[:18])
-    fm, fs = font(12, True), font(11)
+    fs, fp = font(11), font(15, True)
     if psutil is None:
         centered(cv, 70, "Chưa cài psutil", font(15, True), GOLD)
         centered(cv, 95, "Xem cách cài trên máy tính hoặc web", fs, DIM)
     elif not st:
         centered(cv, 82, "Đang đo…", font(14), DIM)
     else:
-        rows = [("CPU", st["cpu"], f"{st['cpu']:.0f}%"), ("RAM", st["ram"], f"{st['used']:.1f}/{st['total']:.1f} GB"),
-                ("Ổ đĩa", st["disk"], f"{st['disk']:.0f}%")]
-        for i, (name, pct, label) in enumerate(rows):
-            y = 32 + i * 19
-            cv.text((10, y), name, fm, WHITE)
-            cv.rr((58, y + 4, 222, y + 11), 3, fill=PANEL)
-            cv.rr((58, y + 4, 58 + max(4, 164 * min(100, pct) / 100), y + 11), 3, fill=ACC if pct >= 85 else GOLD)
-            cv.text((W - 10 - tw(label, fs), y + 1), label, fs, (220, 225, 238))
-        cv.text((10, 91), f"Tải về {fmt_rate(st['down'])}   Gửi đi {fmt_rate(st['up'])}", fs, DIM)
-        cv.rr((10, 108, W - 10, 156), 6, fill=PANEL)
-        pts = [(W - 14 - (len(hist) - 1 - i) * 5, 152 - 40 * v / 100) for i, v in enumerate(hist)]
-        if len(pts) > 1:
+        rings = [("CPU", st["cpu"], ""), ("RAM", st["ram"], f"{st['used']:.1f}/{st['total']:.0f} GB"),
+                 ("Ổ đĩa", st["disk"], "")]
+        for i, (name, pct, sub) in enumerate(rings):
+            cx, cy, r = 56 + i * 104, 62, 24
+            col = ACC if pct >= 85 else GOLD
+            cv.ell((cx - r, cy - r, cx + r, cy + r), outline=LINE, width=5)
+            end = -90 + 3.6 * min(100.0, max(1.0, pct))
+            cv.bd.arc(((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2), -90, end, fill=col, width=10)
+            label = f"{pct:.0f}%"
+            cv.text((cx - tw(label, fp) / 2, cy - 10), label, fp, WHITE)
+            cv.text((cx - tw(name, fs) / 2, 90), name, fs, (205, 211, 226))
+            if sub:
+                cv.text((cx - tw(sub, fs) / 2, 103), sub, fs, DIM)
+        green = (52, 199, 89)
+        cv.rr((10, 114, W - 10, 158), 9, fill=PANEL)
+        cv.poly([(20, 122), (28, 122), (24, 128)], green)
+        cv.text((34, 117), fmt_rate(st["down"]), fs, green)
+        up = fmt_rate(st["up"])
+        ux = W - 20 - tw(up, fs)
+        cv.poly([(ux - 14, 128), (ux - 6, 128), (ux - 10, 122)], GOLD)
+        cv.text((ux, 117), up, fs, GOLD)
+        if len(hist) > 1:
+            step = (W - 40) / 59
+            pts = [(W - 20 - (len(hist) - 1 - i) * step, 154 - 14 * v / 100) for i, v in enumerate(hist)]
             cv.line(pts, ACC, 1.5)
-        cv.text((15, 110), "CPU 1 phút", font(9), DIM)
     page_dots(cv, PAGE_PC)
     return cv.done()
 
@@ -1596,7 +1931,7 @@ class Store:
                   "mode": "video", "resume": {}, "related": True,
                   "norm": True, "repeat": "off", "shuffle": False, "queue": [], "dim": 1,
                   "pin_on": True, "pin": "", "token": "", "sponsor": True, "anim": True,
-                  "viz": True}
+                  "viz": True, "playlists": []}
         self._timer = None
         self._lock = threading.Lock()
         try:
@@ -1606,13 +1941,17 @@ class Store:
         except (OSError, ValueError):
             pass
 
+    _io = threading.Lock()
+
     def _write(self):
-        with self._lock:
-            self._timer = None
+        with self._io:
+            with self._lock:
+                self._timer = None
             tmp = self.path.with_name(self.path.name + ".tmp")
             try:
+                text = json.dumps(self.d, ensure_ascii=False, indent=1)
                 with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(self.d, ensure_ascii=False, indent=1))
+                    f.write(text)
                     f.flush()
                     os.fsync(f.fileno())
                 tmp.replace(self.path)
@@ -1950,7 +2289,6 @@ class AudioPump:
                 if not self._alive():
                     break
                 app.disp.audio(self.sess, off, data)
-                app.viz_feed(self.sess, off, data)
                 box[0] += len(data)
                 self.total = base + box[0]
         except (OSError, ValueError):
@@ -1998,9 +2336,10 @@ def kill_all(procs):
 
 
 class Entry:
-    def __init__(self, label, sub="", act=None, item=None, fav=False, adj=None, icon=None):
+    def __init__(self, label, sub="", act=None, item=None, fav=False, adj=None, icon=None, head=False):
         self.label, self.sub, self.act, self.item, self.fav = label, sub, act, item, fav
-        self.adj, self.icon = adj, icon
+        self.adj, self.icon, self.head = adj, icon, head
+        self.playing = False
         self.vid = item["id"] if item else None
 
 
@@ -2014,21 +2353,45 @@ class Menu:
     def refresh(self):
         self.entries = self.build()
         self.idx = min(self.idx, max(0, len(self.entries) - 1))
+        if self.entries and self.entries[self.idx].head:
+            self.move(1)
 
     def move(self, d, wrap=True):
         if not self.entries:
             return
         n = len(self.entries)
-        self.idx = (self.idx + d) % n if wrap else max(0, min(n - 1, self.idx + d))
+        step = 1 if d > 0 else -1
+        for _ in range(abs(d)):
+            i = self.idx
+            for _ in range(n):
+                i = (i + step) % n if wrap else max(0, min(n - 1, i + step))
+                if not self.entries[i].head:
+                    break
+            if not self.entries[i].head:
+                self.idx = i
+
+
+class PlaylistMenu(Menu):
+    def __init__(self, app, title):
+        self.app, self.mark = app, -1
+        super().__init__(title, app._playlist_entries, "video")
+
+    def refresh(self):
+        super().refresh()
+        now = next((i for i, e in enumerate(self.entries) if e.playing), -1)
+        if now >= 0 and now != self.mark:
+            if self.mark < 0 or self.idx == self.mark:
+                self.idx = now
+            self.mark = now
 
 
 class Keyboard:
     ROWS = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl-"), list("zxcvbnm.,'")]
     SUG = len(ROWS) + 1
 
-    def __init__(self, title="Tìm kiếm", cb=None, ok="Tìm"):
+    def __init__(self, title="Tìm kiếm", ok="Tìm"):
         self.text, self.r, self.c = "", 1, 0
-        self.title, self.cb = title, cb
+        self.title = title
         self.sug = []
         self.FUNC = [("Cách", "SPACE"), ("Xóa", "DEL"), (ok, "OK"), ("Hủy", "ESC")]
 
@@ -2174,13 +2537,13 @@ class Display:
 class App:
     def __init__(self):
         self.lock = threading.RLock()
-        self.cond = threading.Condition(self.lock)
         self.disp = Display()
         self.store = Store(DATA_FILE)
         self.disp.bright = int(self.store.d.get("bright", 205))
         self.disp.volume = max(0, min(100, int(self.store.d.get("volume", 50))))
         self.results, self.results_q = [], ""
         self.queue, self.ctx, self.ctx_i = [], [], 0
+        self.ctx_title = ""
         self.cur = None
         self.loading_item = None
         self.music = False
@@ -2190,16 +2553,20 @@ class App:
         self.paused = False
         self.pos = 0.0
         self.osd_until = 0.0
-        self.osd_ver = 0
         self.shown = False
         self.hud_key = None
         self.note_id = 0
         self.toast_text, self.toast_until = "", 0.0
         self.msess = 0
         self.dev_ms = 0
+        self.dev_at = clock()
         self.ms_start = 0.0
         self.acked = 0
         self.kb = None
+        self.draft = ""
+        self.suspended = None
+        self.batt_warned = 101
+        self.msg_fn = None
         self.view = "menu"
         self.pm = None
         self.bg = False
@@ -2207,7 +2574,6 @@ class App:
         self.kbd_sent_at = -100.0
         self.turn_at, self.turn_key, self.turn_streak = 0.0, "", 0
         self.sug_timer = None
-        self.batt_mv = 0
         self.page, self.month_off = PAGE_CLOCK, 0
         self.pc_stats, self.pc_hist, self.pc_net = None, deque(maxlen=60), None
         self.sug_cache = {}
@@ -2222,8 +2588,6 @@ class App:
         self.resume_saved = 0.0
         self.prefetched = None
         self.last_item = None
-        self.viz_buf, self.viz_lock = deque(), threading.Lock()
-        self.viz_state = [0.0] * VIZ_BARS
         self.weather, self.weather_at, self.weather_busy = None, -1e9, False
         self.clock_sig = None
         self.foryou = None
@@ -2234,6 +2598,7 @@ class App:
         self.active_at = clock()
         self.idle_at = clock()
         self.standby = False
+        self.powered_off = False
         self.segments, self.seg_done, self.seg_vid = [], set(), None
         self.pin_fails = {}
         self.anim_gen, self.anim_menu, self.anim_at = 0, None, None
@@ -2263,8 +2628,8 @@ class App:
         return self.toast_text if clock() < self.toast_until else ""
 
     def _menu_pack(self, m, toast):
-        sig = (m.title, m.idx, m.editing, m.kind, toast, THUMB_VER[0], BATT[0],
-               tuple((e.label, e.sub, e.fav, e.icon) for e in m.entries))
+        sig = (m.title, getattr(m, "sub", ""), m.idx, m.editing, m.kind, toast, THUMB_VER[0], BATT[0], NET[0], time.strftime("%H:%M"),
+               tuple((e.label, e.sub, e.fav, e.icon, e.playing) for e in m.entries))
         hit = self.rcache.get(sig)
         if hit:
             return hit
@@ -2309,6 +2674,19 @@ class App:
             if clock() >= self.toast_until:
                 self._render_current()
 
+    def refresh_status(self):
+        with self.lock:
+            if self.anim_at is not None:
+                return
+            v = self.view
+            if v in ("menu", "pmenu", "kbd"):
+                self._render_current()
+            elif v == "clock" and self.page not in (PAGE_CLOCK, PG_PHOTO):
+                self.clock_sig = None
+                self._clock_refresh()
+            elif v == "msg" and self.msg_fn:
+                self._publish(self.msg_fn())
+
     def refresh_thumbs(self):
         with self.lock:
             if self.thumb_pending:
@@ -2321,14 +2699,15 @@ class App:
     def _thumbs_now(self):
         with self.lock:
             self.thumb_pending = False
-            if self.view == "menu" and self.anim_at is None:
-                self._show_menu()
+            if self.view in ("menu", "pmenu") and self.anim_at is None:
+                self._render_current()
             elif self.view == "loading" and self.loading_item:
                 self._publish(render_loading(self.loading_item, self.music))
 
     def show_message(self, title, text, hint="Bấm nút bất kỳ để quay lại"):
         with self.lock:
             self.view = "msg"
+            self.msg_fn = lambda: render_message(title, text, hint=hint)
             self._publish(render_message(title, text, hint=hint))
 
     def show_missing(self):
@@ -2344,25 +2723,39 @@ class App:
     def _new_msess(self):
         self.msess = (self.msess % 65535) + 1
         self.dev_ms = 0
-        with self.viz_lock:
-            self.viz_buf.clear()
-        self.viz_state = [0.0] * VIZ_BARS
+        self.dev_at = clock()
         return self.msess
 
     def on_batt(self, mv):
         with self.lock:
-            prev = self.batt_mv
-            if prev and abs(mv - prev) < 250:
-                mv = round(prev * 0.7 + mv * 0.3)
-            self.batt_mv = mv
-            lv, old = battery_level(mv), BATT[0]
-            if isinstance(lv, int) and isinstance(old, int) and abs(lv - old) < 2:
+            lv = battery_level(mv)
+            self._batt_warn(lv)
+            old = BATT[0]
+            if isinstance(lv, int) and isinstance(old, int) and abs(lv - old) < 3 and lv not in (0, 100):
                 return
-            if lv == old:
+            if lv == BATT[0]:
                 return
             BATT[0] = lv
             if self.view == "clock" or (self.view == "menu" and self.anim_at is None):
                 self._render_current()
+
+    def _batt_warn(self, lv):
+        if not isinstance(lv, int) or lv > LOW_BATT[-1] + 10:
+            self.batt_warned = 101
+            return
+        level = next((x for x in LOW_BATT if lv <= x < self.batt_warned), None)
+        if level is None:
+            return
+        text = f"Pin yếu {lv}%, hãy cắm sạc"
+        if self.view == "player" and not self.bg:
+            self._note(f"Pin yếu {lv}%" if self.music else text, 4)
+        elif self.view in ("menu", "pmenu"):
+            self.toast(text, 4)
+        elif self.view == "clock":
+            self.show_message("Pin yếu", text)
+        else:
+            return
+        self.batt_warned = level
 
     def set_mode(self, mode):
         with self.lock:
@@ -2389,39 +2782,24 @@ class App:
             self.store.save()
             self._render_current()
 
-    def viz_feed(self, sess, off, data):
-        if not self.music or sess != self.msess or not self.store.d.get("viz", True):
-            return
-        with self.viz_lock:
-            self.viz_buf.append((off, data))
-
-    def viz_bars(self):
-        bps = MUSIC_RATE * 2
-        target = (self.dev_ms * bps // 1000) & ~1
-        with self.viz_lock:
-            floor = target - VIZ_KEEP * bps // 1000
-            while self.viz_buf and self.viz_buf[0][0] + len(self.viz_buf[0][1]) < floor:
-                self.viz_buf.popleft()
-            pcm = bytearray()
-            for off, data in self.viz_buf:
-                if off >= target:
-                    break
-                pcm += data[:target - off]
-        pcm = bytes(pcm[-4096:])
-        pcm = pcm[:len(pcm) & ~1]
-        return spectrum(pcm, MUSIC_RATE) if pcm else None
-
     def _audible(self):
         return self.cur is not None and (self.bg or self.view in ("player", "pmenu"))
 
     def dev_ms_for(self, sess):
         return self.dev_ms if self.msess == sess else 0
 
+    def _dev_ms_now(self):
+        ms = self.dev_ms
+        if self.paused or ms <= 0:
+            return ms
+        return ms + min(250, int((clock() - self.dev_at) * 1000))
+
     def on_pos(self, sess, ms):
         if sess != self.msess or ms < 0:
             return
         self.acked = sess
         self.dev_ms = ms
+        self.dev_at = clock()
         with self.lock:
             if self._audible():
                 self.pos = self.ms_start + ms / 1000.0
@@ -2511,21 +2889,38 @@ class App:
             now = clock()
             if self.sleep_at and now >= self.sleep_at:
                 self.sleep_min, self.sleep_at = 0, 0.0
-                self.stop()
-                self.show_message("Hẹn giờ tắt", "Đã dừng phát.")
-                self.active_at = now - 3600
+                self._remember(force=True)
+                self.suspended = None
                 self.idle_at = now
+                self.standby_on()
+                return
             watching = (self.bg or self.view in ("player", "loading")) and not self.paused
             if watching:
                 self.idle_at = now
                 if not self.music and not self.bg:
                     self.active_at = now
             elif self.view != "clock" and now - self.idle_at >= CLOCK_IDLE:
+                held = None
                 if self.cur:
                     self._remember(force=True)
+                    held = (self.cur, self.pos)
                     self.stop()
+                if self.kb:
+                    self.draft = self.kb.text
                 self.kb = None
+                if held:
+                    self.suspended = held
+                    self.stack = self.stack[:1]
+                    self.stack[0].idx = 0
                 self.open_clock()
+            off_mins = self.store.d.get("autooff", 30)
+            if (off_mins and not watching and self.view == "clock" and not self.powered_off and not self.standby
+                    and self.page not in (PAGE_PC, PG_PHOTO) and not self.news_mode
+                    and isinstance(BATT[0], int) and device_online()
+                    and now - self.idle_at >= off_mins * 60):
+                self.powered_off = True
+                self.store.flush()
+                self.disp.ctrl(b"Q", b"\x01")
             if self.view == "clock" and self.page == PAGE_PC:
                 self.active_at = now
                 self._sample_pc()
@@ -2542,6 +2937,16 @@ class App:
             if snap != self.store.d.get("queue"):
                 self.store.d["queue"] = snap
                 self.store.save()
+
+    def on_connect(self):
+        with self.lock:
+            self.wake()
+            if self.powered_off:
+                self.powered_off = False
+                self.kb = None
+                self.stack = self.stack[:1]
+                self.view = "menu"
+                self._show_menu()
 
     def wake(self):
         self.active_at = clock()
@@ -2587,20 +2992,31 @@ class App:
     def _pin_adj(self, d):
         s = self.store.d
         modes = ["random", "fixed", "off"]
-        now = "off" if not s.get("pin_on", True) else "fixed" if s["pin"] == PIN_FIXED else "random"
+        fixed = s.get("pin_fixed", PIN_FIXED)
+        now = "off" if not s.get("pin_on", True) else "fixed" if s["pin"] == fixed else "random"
         new = modes[(modes.index(now) + d) % len(modes)]
-        if s["pin"] != PIN_FIXED:
-            s["pin_random"] = s["pin"]
         s["pin_on"] = new != "off"
         if new == "fixed":
-            s["pin"] = PIN_FIXED
+            s["pin"] = fixed
         elif new == "random":
-            s["pin"] = s.get("pin_random") or f"{secrets.randbelow(10000):04d}"
+            pin = fixed
+            while pin == fixed:
+                pin = f"{secrets.randbelow(10000):04d}"
+            s["pin"] = pin
+        s["token"] = secrets.token_hex(16)
         self.store.save()
 
-    def web_info(self):
-        pin = f"\nMã PIN: {self.store.d['pin']}" if self.store.d.get("pin_on", True) else ""
-        return f"Mở trình duyệt trên điện thoại hoặc laptop:\n{self.web_url}{pin}"
+    def set_pin(self, pin):
+        if not re.fullmatch(r"[0-9]{4}", pin):
+            return {"error": "PIN phải gồm đúng 4 chữ số"}
+        with self.lock:
+            s = self.store.d
+            s["pin"] = s["pin_fixed"] = pin
+            s["pin_on"] = True
+            s["token"] = secrets.token_hex(16)
+            self.store.save()
+            self._render_current()
+        return {"ok": True}
 
     def check_pin(self, ip, pin):
         with self.lock:
@@ -2733,40 +3149,51 @@ class App:
             now = clock()
             show = self.paused or now < self.osd_until
             preview = self.seek_target is not None
-            cur, paused = self.cur, self.paused
+            cur, paused, music = self.cur, self.paused, self.music
             pos = self.seek_target if preview else self.pos
-            if self.music:
+            if music:
                 note = self.mnote_text if now < self.mnote_until else ""
                 buffering = self.dev_ms == 0 and not paused
-                bars, bkey = None, None
-                if self.store.d.get("viz", True):
-                    raw = None if (paused or buffering) else self.viz_bars()
-                    raw = raw or [0.0] * VIZ_BARS
-                    self.viz_state = [max(r, o * VIZ_DECAY) for r, o in zip(raw, self.viz_state)]
-                    bars = [min(1.0, v) for v in self.viz_state]
-                    bkey = tuple(int(b * 13) for b in bars)
-                key = ("m", cur["id"], int(pos), paused, preview, cur.get("dur") or 0, cur.get("title"),
-                       cur.get("channel"), THUMB_VER[0], self.disp.volume, note, buffering, bkey, BATT[0])
-                if key == self.hud_key:
-                    return
-                self.hud_key = key
-                self._publish(render_music(cur, pos, paused, preview, self.disp.volume, note, buffering, bars), True)
-                return
-            key = (show, cur["id"], int(pos) if show else 0, paused,
-                   cur.get("dur") or 0, cur.get("title"), preview)
+                volume = self.disp.volume
+                dur = cur.get("dur") or 0
+                if not preview and not paused and not buffering:
+                    pos = self.ms_start + self._dev_ms_now() / 1000.0
+                    if dur:
+                        pos = min(pos, dur)
+                viz = self.store.d.get("viz", True)
+                ppx = int(296 * min(1.0, pos / dur)) if dur else 0
+                key = ("m", cur["id"], int(pos), ppx, paused, preview, dur, cur.get("title"),
+                cur.get("channel"), THUMB_VER[0], volume, note, buffering, viz, BATT[0],
+                NET[0], time.strftime("%H:%M"))
+            else:
+                key = (show, cur["id"], int(pos) if show else 0, paused,
+                       cur.get("dur") or 0, cur.get("title"), preview, BATT[0] if show else None)
             if key == self.hud_key:
                 return
             self.hud_key = key
-        pl = layer_payload(0, 0, HUD_Y, render_hud(cur, pos, paused, preview)) if show else None
+        if music:
+            img = render_music(cur, pos, paused, preview, volume, note, buffering)
+            if viz:
+                kind, data = b"u", rle16(np.ascontiguousarray(to565(img)).ravel())
+            else:
+                kind, data = pack_ui(img, True)
+            with self.lock:
+                if self.hud_key == key and self.view == "player":
+                    self.disp.push(kind, data)
+            return
+        pl = None
+        if show:
+            pl = layer_payload(0, 0, HUD_Y, render_hud(cur, pos, paused, preview))
         self.disp.set_layer(0, pl)
 
     def _hud_loop(self):
         while True:
-            time.sleep(0.2)
+            began = clock()
             try:
                 self._hud_update()
             except Exception as e:
                 print("[hud]", clean(e))
+            time.sleep(max(0.005, 0.2 - (clock() - began)))
 
     def open(self, menu):
         with self.lock:
@@ -2784,6 +3211,8 @@ class App:
 
     def go_home(self):
         with self.lock:
+            if self.view == "kbd" and self.kb:
+                self.draft = self.kb.text
             if self.bg:
                 self.token += 1
             else:
@@ -2800,7 +3229,6 @@ class App:
             self.bg, self.view, self.pm, self.paused = True, "menu", None, False
             self.shown = True
             self.disp.ctrl(b"Z", b"\x00")
-            self.cond.notify_all()
             self._show_menu()
 
     def browse_home(self):
@@ -2817,6 +3245,14 @@ class App:
             self.osd_until = clock() + OSD_SECONDS
             self.hud_key = None
         self._hud_update()
+
+    def resume_suspended(self):
+        with self.lock:
+            if not self.suspended:
+                return
+            item, pos = self.suspended
+            self.stack = self.stack[:1]
+            self.play(item, start=max(pos, 0.01))
 
     def _end_background(self):
         with self.lock:
@@ -2838,24 +3274,24 @@ class App:
 
     def key(self, k):
         with self.lock:
-            if self.wake() and self.view != "clock":
+            asleep = self.standby
+            self.wake()
+            if asleep and self.view != "clock":
                 return
             v = self.view
             if k == "G":
                 if clock() - self.kbd_sent_at > 2.0:
-                    self.go_home()
+                    if self.music and self.cur and not self.bg and v in ("player", "pmenu"):
+                        self.browse_home()
+                    else:
+                        self.go_home()
                 return
             if v == "menu":
                 self._menu_key(self.stack[-1], k, self.back)
             elif v == "pmenu":
-                self._menu_key(self.pm, k, self.close_pmenu)
+                self._menu_key(self.pm, k, self._pm_back)
             elif v == "kbd":
-                if k == "H":
-                    self.go_home()
-                elif k == "B":
-                    self._kbd_close()
-                else:
-                    self._kbd_key(k)
+                self._kbd_key(k)
             elif v == "msg":
                 if k == "H":
                     self.go_home()
@@ -2865,7 +3301,7 @@ class App:
             elif v == "clock":
                 if k == "H":
                     self.go_home()
-                elif k in ("u", "d", "l", "r"):
+                elif k in ("u", "d", "l", "r") or self._clock_wants(k):
                     self._clock_key(k)
                 else:
                     self.view = "menu"
@@ -2921,7 +3357,7 @@ class App:
             else:
                 at = self.anim_from + (end - self.anim_from) * ease
             toast, gen = self._toast_now(), self.anim_gen
-        img = render_grid(m, toast, at, math.sin(math.pi * t)) if grid else render_menu(m, toast, at)
+        img = render_grid(m, toast, at) if grid else render_menu(m, toast, at)
         kind, data = pack_anim(img) if ANIM_JPEG else pack_ui(img)
         with self.lock:
             if gen != self.anim_gen or self.anim_at is None or not self._showing(m):
@@ -2949,10 +3385,35 @@ class App:
                     break
                 time.sleep(max(0.004, ANIM_STEP - (clock() - began)))
 
+    def _power_key(self, m, k, back):
+        n = len(m.entries)
+        if k in ("l", "u"):
+            m.idx = (m.idx - 1) % n
+        elif k in ("r", "d"):
+            m.idx = (m.idx + 1) % n
+        elif k == "U":
+                m.idx = 0
+        elif k == "D":
+            m.idx = n - 1
+        elif k in ("k", "K"):
+            e = m.entries[m.idx]
+            if e.act:
+                e.act()
+        elif k == "B":
+            back()
+        elif k == "L":
+            self.go_home()
+            return
+        self.anim_gen += 1
+        self.anim_at = None
+        self._render_current()
+
     def _menu_key(self, m, k, back):
         if k == "H":
             self.go_home()
             return
+        if m.kind == "power":
+            return self._power_key(m, k, back)
         e = m.entries[m.idx] if m.entries else None
         if m.editing:
             if e and e.adj and k != "L":
@@ -2979,7 +3440,8 @@ class App:
         grid = m.kind == "grid" and n > 0
         page = 4 if m.kind == "video" else 5
         if k in ("u", "d"):
-            step = self._turn_step(k) if not grid and n > ACCEL_MIN_ITEMS else 1
+            n_sel = sum(1 for x in m.entries if not x.head)
+            step = self._turn_step(k) if not grid and n_sel > ACCEL_MIN_ITEMS else 1
             d = -step if k == "u" else step
             m.move(d, wrap=step == 1)
         elif k == "U":
@@ -2996,7 +3458,7 @@ class App:
                 m.idx = (m.idx + 4) % n
             elif e and e.adj:
                 e.adj(1)
-            elif e and e.item:
+            elif e and e.item and self.view != "pmenu":
                 self.item_menu(e.item)
             elif e and e.act:
                 e.act()
@@ -3008,12 +3470,14 @@ class App:
             else:
                 back()
         elif k == "K":
-            if e and e.item:
+            if e and e.item and self.view != "pmenu":
                 self.item_menu(e.item)
             elif e and e.act and not e.adj:
                 e.act()
         elif k == "L":
             self.go_home()
+        if m.entries and m.entries[m.idx].head:
+            m.move(-1 if k in ("u", "U") else 1)
         if self.store.d.get("anim", True) and m.entries and self._showing(m) and m.idx != before:
             self._animate(m, before)
         else:
@@ -3042,7 +3506,7 @@ class App:
 
     def _prefetch_run(self, vid):
         with self.lock:
-            ok = self.view == "menu"
+            ok = self.view == "menu" and not self.bg
         if ok:
             try:
                 if self.store.d.get("mode") == "music":
@@ -3102,7 +3566,6 @@ class App:
                 tgt = min(tgt, max(0.0, dur - 3))
             self.seek_target = tgt
             self.osd_until = clock() + OSD_SECONDS
-            self.osd_ver += 1
             if self.seek_timer:
                 self.seek_timer.cancel()
             t = threading.Timer(SEEK_DEBOUNCE, self._seek_commit)
@@ -3137,7 +3600,8 @@ class App:
     def open_keyboard(self):
         with self.lock:
             self.kb = Keyboard()
-            self.kb.set_suggestions(self._local_suggest(""))
+            self.kb.text = self.draft
+            self.kb.set_suggestions(self._local_suggest(self.draft))
             self.view = "kbd"
             self._publish(render_keyboard(self.kb))
 
@@ -3189,9 +3653,17 @@ class App:
             if act == "OK":
                 return self._kbd_submit()
             if act == "ESC":
+                self.draft = ""
                 return self._kbd_close()
         elif k == "K":
             return self._kbd_submit()
+        elif k == "B":
+            if not kb.text:
+                self.draft = ""
+                return self._kbd_close()
+            kb.text = kb.text[:-1]
+        elif k == "H":
+            kb.add(" ")
         elif k == "L":
             kb.move(1, 0)
             if kb.text:
@@ -3214,6 +3686,7 @@ class App:
         if not q:
             return
         self.kb = None
+        self.draft = ""
         self.kbd_sent_at = clock()
         self.search_async(q)
 
@@ -3245,9 +3718,148 @@ class App:
                 return True
             return False
 
+    def queue_add(self, it):
+        with self.lock:
+            if any(x["id"] == it["id"] for x in self.queue):
+                return "Bài này đã có trong hàng đợi"
+            self.queue.append(slim(it))
+            return "Đã thêm vào hàng đợi"
+
     def queue_clear(self):
         with self.lock:
             self.queue.clear()
+
+    def _playlist_entries(self):
+        items = list(self.ctx)
+        cur = self.cur["id"] if self.cur else None
+        out = []
+        for i, it in enumerate(items):
+            on = it["id"] == cur
+            sub = it.get("channel", "")
+            if on:
+                sub = f"Đang phát · {sub}" if sub else "Đang phát"
+            e = Entry(it["title"], sub, (lambda i=i: self._playlist_pick(items, i)),
+                      it, self.store.is_fav(it["id"]))
+            e.playing = on
+            out.append(e)
+        return out
+
+    def _playlist_pick(self, items, i):
+        with self.lock:
+            if self.cur and items[i]["id"] == self.cur["id"]:
+                if self.view == "pmenu":
+                    self.close_pmenu()
+                    return
+                if self.bg:
+                    self.resume_player()
+                    return
+            self.play(items[i], ctx=items, idx=i)
+
+    def _has_playlist(self):
+        return len(self.ctx) > 1 and not is_radio(self.ctx[0])
+
+    def _new_playlist_menu(self):
+        m = PlaylistMenu(self, clean(self.ctx_title, 40) or "Danh sách phát")
+        m.empty = "Chưa có danh sách nào"
+        return m
+
+    def open_playlist(self):
+        with self.lock:
+            self.open(self._new_playlist_menu())
+
+    def _pm_playlist(self):
+        with self.lock:
+            self.pm = self._new_playlist_menu()
+            self._render_current()
+
+    def _pm_back(self):
+        with self.lock:
+            if isinstance(self.pm, PlaylistMenu):
+                self.pm = Menu("Đang phát", self._pm_entries, chev=False)
+            else:
+                self.close_pmenu()
+
+    def _start_list(self, items, title, at=0):
+        with self.lock:
+            self.play(items[at], ctx=items, idx=at)
+            self.ctx_title = title
+            if self.music and len(items) > 1:
+                self.browse()
+                self.stack = self.stack[:1]
+                self.open_playlist()
+
+    def _saved_of(self, items):
+        ids = [x["id"] for x in items]
+        return next((p for p in self.store.d["playlists"] if [x["id"] for x in p["items"]] == ids), None)
+
+    def _find_saved(self, pid):
+        return next((p for p in self.store.d["playlists"] if p["id"] == pid), None)
+
+    def save_playlist(self):
+        with self.lock:
+            if not self._has_playlist():
+                return "Chưa có danh sách để lưu"
+            if self._saved_of(self.ctx):
+                return "Danh sách này đã lưu rồi"
+            saved = self.store.d["playlists"]
+            if len(saved) >= SAVED_MAX:
+                return f"Đã đủ {SAVED_MAX} playlist, hãy xóa bớt"
+            title = self.ctx_title or self.ctx[0].get("title", "Danh sách")
+            self.store.d["playlists"] = [{"id": secrets.token_hex(4), "title": clean(title, 60),
+                                          "items": [slim(x) for x in self.ctx[:PLAYLIST_MAX]]}] + saved
+            self.store.save()
+            return "Đã lưu playlist"
+
+    def delete_playlist(self, pid):
+        with self.lock:
+            self.store.d["playlists"] = [p for p in self.store.d["playlists"] if p["id"] != pid]
+            self.store.save()
+
+    def _save_act(self):
+        msg = self.save_playlist()
+        self.toast(msg)
+
+    def open_saved(self):
+        def build():
+            out = []
+            if self._has_playlist() and not self._saved_of(self.ctx):
+                out.append(Entry("Lưu danh sách đang phát", str(len(self.ctx)), self._save_act, icon="star"))
+            out += [Entry(p["title"], str(len(p["items"])), (lambda pid=p["id"]: self._open_one_saved(pid)),
+                          icon="list") for p in self.store.d["playlists"]]
+            return out
+        m = Menu("Playlist đã lưu", build)
+        m.empty = "Chưa lưu playlist nào"
+        self.open(m)
+
+    def _open_one_saved(self, pid):
+        p = self._find_saved(pid)
+        if not p:
+            return
+
+        def play_all():
+            self.back()
+            self._start_list(list(p["items"]), p["title"])
+
+        def view():
+            def build():
+                items = list(p["items"])
+                return [Entry(it["title"], it.get("channel", ""),
+                              (lambda i=i: self._start_list(items, p["title"], i)),
+                              it, self.store.is_fav(it["id"])) for i, it in enumerate(items)]
+            self.open(Menu(clean(p["title"], 40), build, "video"))
+
+        def remove():
+            self.delete_playlist(pid)
+            self.back()
+            self.toast("Đã xóa playlist")
+
+        self.open(Menu(clean(p["title"], 40), lambda: [
+            Entry("Phát từ đầu", "", play_all, icon="play"),
+            Entry("Xem các bài", str(len(p["items"])), view, icon="list"),
+            Entry("Xóa playlist này", "",
+                  lambda: self.confirm("Xóa playlist?", clean(p["title"], 30), "Xóa", remove),
+                  icon="power"),
+        ]))
 
     def item_menu(self, it):
         in_queue = self._queue_pos(it) >= 0
@@ -3280,9 +3892,7 @@ class App:
                 self.queue_remove(i)
             self.play(it, ctx=[it], idx=0)
         elif what == "queue":
-            with self.lock:
-                self.queue.append(slim(it))
-            self.toast("Đã thêm vào hàng đợi")
+            self.toast(self.queue_add(it))
         elif what == "remove":
             self.queue_remove(i)
             self.toast("Đã xóa khỏi hàng đợi")
@@ -3297,8 +3907,13 @@ class App:
 
     def _home_entries(self):
         s = self.store.d
-        now = [Entry("Đang phát", "", self.resume_player, icon="note")] if self.bg and self.cur else []
-        return now + [
+        playing = bool(self.bg and self.cur)
+        has_list = self._has_playlist()
+        return [
+            Entry("Xem tiếp", "", self.resume_suspended, icon="play") if self.suspended and not self.cur else
+            Entry("Đang phát", "", self.resume_player if playing else (lambda: self.toast("Chưa phát gì")),
+                  icon="note"),
+            Entry("Danh sách", str(len(self.ctx)) if has_list else "", self.open_playlist, icon="list"),
             Entry("Tìm kiếm", "", self.open_keyboard, icon="search"),
             Entry("Chủ đề", "", lambda: self.open(Menu("Chủ đề gợi ý", self._topic_entries)), icon="tag"),
             Entry("Dành cho bạn", "", self.open_foryou, icon="star"),
@@ -3309,12 +3924,13 @@ class App:
             Entry("Hàng đợi", str(len(self.queue)),
                   lambda: self.open(Menu("Hàng đợi", lambda: self.video_entries(self.queue, "queue"), "video")),
                   icon="list"),
+            Entry("Đã lưu", str(len(s["playlists"])), self.open_saved, icon="list"),
             Entry("Đã xem", str(len(s["history"])),
                   lambda: self.open(Menu("Đã xem gần đây", lambda: self.video_entries(s["history"]), "video")),
                   icon="clock"),
             Entry("Kết quả", str(len(self.results)), self.open_results, icon="play"),
             Entry("Tìm gần đây", str(len(s["searches"])), self.open_recent, icon="search"),
-            Entry("Điều khiển web", "", self.show_web, icon="web"),
+            Entry("Web", "", self.show_web, icon="web"),
             Entry("Đồng hồ", "", self.open_clock, icon="clock"),
             Entry("Tắt nguồn", "", self.confirm_power, icon="power"),
             Entry("Cài đặt", "", lambda: self.open(Menu("Cài đặt", self._settings_entries)), icon="gear"),
@@ -3324,6 +3940,7 @@ class App:
         with self.lock:
             self.view = "msg"
             pin = self.store.d["pin"] if self.store.d.get("pin_on", True) else ""
+            self.msg_fn = lambda: render_web(self.web_url, pin)
             self._publish(render_web(self.web_url, pin))
 
     def open_radio(self):
@@ -3332,7 +3949,7 @@ class App:
             return [Entry(x["title"], "", (lambda i=i: self.play(stations[i], ctx=stations, idx=i)), icon="radio")
                     for i, x in enumerate(stations)]
         m = Menu("Radio", build)
-        m.empty = "radio.json chưa có đài nào"
+        m.empty = "RADIO_data.json chưa có đài nào"
         self.open(m)
 
     def _topic_entries(self):
@@ -3346,12 +3963,23 @@ class App:
         m.empty = "Chưa có tìm kiếm nào"
         self.open(m)
 
+    def confirm(self, title, sub, yes_label, yes_act, icon="trash"):
+        def yes():
+            self.back()
+            yes_act()
+        m = Menu(title, lambda: [
+            Entry("Không", "", self.back, icon="close"),
+            Entry(yes_label, "", yes, icon=icon),
+        ], "power")
+        m.sub = sub
+        self.open(m)
+
     def confirm_power(self):
-        self.open(Menu("Tắt nguồn?", lambda: [
-            Entry("Không", "", self.back, icon="list"),
-            Entry("Tắt màn hình", "", self.standby_on, icon="clock"),
+        self.open(Menu("Tắt thiết bị?", lambda: [
+            Entry("Hủy", "", self.back, icon="close"),
+            Entry("Tắt màn hình", "", self.standby_on, icon="screen"),
             Entry("Tắt nguồn", "", self.power_off, icon="power"),
-        ]))
+        ], "power"))
 
     def standby_on(self):
         with self.lock:
@@ -3366,9 +3994,26 @@ class App:
         with self.lock:
             self.stop()
             self.store.flush()
+            self.powered_off = True
             self.view = "msg"
-            self._publish(render_message("Tắt nguồn", "Đang tắt thiết bị…", hint=""))
-            self.disp.ctrl(b"Q", b"\x01")
+            self.msg_fn = None
+            self._publish(render_power_off())
+        threading.Thread(target=self._power_off_now, daemon=True).start()
+
+    def _power_off_now(self):
+        t0 = clock()
+        while clock() - t0 < 1.0:
+            time.sleep(0.1)
+            with self.lock:
+                if not (self.powered_off and self.view == "msg"):
+                    self.powered_off = False
+                    return
+                self._publish(render_power_off(((clock() - t0) / 1.0) % 1.0))
+        with self.lock:
+            if self.powered_off and self.view == "msg":
+                self.disp.ctrl(b"Q", b"\x01")
+            else:
+                self.powered_off = False
 
     def _settings_entries(self):
         s = self.store.d
@@ -3399,10 +4044,10 @@ class App:
             self.weather, self.weather_at = None, -1e9
             self.store.save()
 
+        H = lambda t: Entry(t, head=True)
+        me = self._mode_entries()
         return [
-            Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
-            Entry("Độ sáng", f"< {round(self.disp.bright * 100 / 255)}% >", adj=bright, icon="gear"),
-            Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear"),
+            H("Phát"),
             Entry("Chế độ phát", "< Nhạc >" if s.get("mode") == "music" else "< Video >",
                   adj=cycle("mode", ["video", "music"]), icon="play"),
             Entry("Chất lượng video", f"< {self.preset()[0]} >", adj=cycle("preset", [0, 1, 2]), icon="gear"),
@@ -3411,21 +4056,30 @@ class App:
                   adj=cycle("autonext", [True, False]), icon="gear"),
             Entry("Phát bài liên quan", "< Bật >" if s.get("related", True) else "< Tắt >",
                   adj=cycle("related", [True, False]), icon="gear"),
-            *self._mode_entries(),
-            Entry("Hiệu ứng nhạc", "< Bật >" if s.get("viz", True) else "< Tắt >",
-                  adj=cycle("viz", [True, False]), icon="gear"),
-            Entry("Cân bằng âm lượng", "< Bật >" if s.get("norm", True) else "< Tắt >",
-                  adj=self._norm_adj, icon="gear"),
-            Entry("Tự giảm sáng", f"< {str(s.get('dim', 1)) + 'p' if s.get('dim', 1) else 'Tắt'} >",
-                  adj=cycle("dim", DIM_CHOICES), icon="gear"),
+            me[0], me[1],
             Entry("Bỏ qua quảng cáo", "< Bật >" if s.get("sponsor", True) else "< Tắt >",
                   adj=cycle("sponsor", [True, False]), icon="gear"),
+            H("Âm thanh"),
+            Entry("Âm lượng", f"< {self.disp.volume}% >", adj=self._vol_adj, icon="gear"),
+            Entry("Cân bằng âm lượng", "< Bật >" if s.get("norm", True) else "< Tắt >",
+                  adj=self._norm_adj, icon="gear"),
+            me[2],
+            H("Màn hình"),
+            Entry("Độ sáng", f"< {round(self.disp.bright * 100 / 255)}% >", adj=bright, icon="gear"),
+            Entry("Tự giảm sáng", f"< {str(s.get('dim', 1)) + 'p' if s.get('dim', 1) else 'Tắt'} >",
+                  adj=cycle("dim", DIM_CHOICES), icon="gear"),
             Entry("Hiệu ứng", "< Bật >" if s.get("anim", True) else "< Tắt >",
                   adj=cycle("anim", [True, False]), icon="gear"),
+            Entry("Hiệu ứng nhạc", "< Bật >" if s.get("viz", True) else "< Tắt >",
+                  adj=cycle("viz", [True, False]), icon="gear"),
             Entry("Đổi ảnh", f"< {photo_sec_label(s)} >",
                   adj=lambda d: photo_sec_adj(self, d), icon="gear"),
+            H("Hệ thống"),
+            Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
             Entry("Mã PIN web", f"< {s['pin']} >" if s.get("pin_on", True) else "< Tắt >",
                   adj=self._pin_adj, icon="web"),
+            Entry("Tự tắt khi dùng pin", f"< {str(s.get('autooff', 30)) + 'p' if s.get('autooff', 30) else 'Tắt'} >",
+                  adj=cycle("autooff", AUTO_OFF_CHOICES), icon="power"),
             Entry("Xóa lịch sử xem", "", self._confirm_clear, icon="clock"),
             Entry("Thông tin", "", self._about, icon="help"),
         ]
@@ -3445,13 +4099,7 @@ class App:
         self.store.save()
 
     def _confirm_clear(self):
-        def yes():
-            self.back()
-            self._clear("history")()
-        self.open(Menu("Xóa lịch sử xem?", lambda: [
-            Entry("Không", "", self.back, icon="list"),
-            Entry("Xóa", "", yes, icon="clock"),
-        ]))
+        self.confirm("Xóa lịch sử xem?", "Không thể hoàn tác.", "Xóa", self._clear("history"))
 
     def _clear(self, key):
         def f():
@@ -3463,9 +4111,8 @@ class App:
     def _about(self):
         p = self.preset()
         mode = "Nhạc (44.1 kHz)" if self.store.d.get("mode") == "music" else "Video"
-        self.show_message("Thông tin", f"Web: {self.web_url}\nChế độ: {mode}\n"
-                                       f"Chất lượng video: {p[0]} ({p[1]}p, {p[2]} khung/s)\n"
-                                       "Đổi cài đặt có hiệu lực từ bài kế tiếp.")
+        self.show_message("Thông tin", f"Web: {self.web_url.replace('http://', '')}\n"
+                                       f"Chế độ: {mode}\nChất lượng: {p[0]} · {p[1]}p")
 
     def _pm_entries(self):
         if is_radio(self.cur):
@@ -3487,6 +4134,11 @@ class App:
             E.append(Entry("Video trước", "", lambda: self.prev_video(), icon="list"))
         E.append(Entry("Phát lại từ đầu", "", self.restart_video, icon="clock"))
         E += self._mode_entries()
+        if self._has_playlist():
+            E.insert(1, Entry("Danh sách phát", f"{self.ctx_i + 1}/{len(self.ctx)}",
+                              self._pm_playlist, icon="list"))
+            done = self._saved_of(self.ctx)
+            E.insert(2, Entry("Đã lưu playlist" if done else "Lưu playlist", "", self._save_act, icon="star"))
         E += [
             Entry("Video kế tiếp", "", lambda: self.next_video(), icon="list"),
             Entry("Bỏ yêu thích" if fav else "Thêm vào yêu thích", "", self._toggle_cur_fav, icon="star"),
@@ -3509,7 +4161,9 @@ class App:
             self.token += 1
             tok = self.token
             self.view, self.loading_item = "loading", None
-            self._publish(render_message(head, text, hint="Bấm núm để hủy"))
+            title = f"{head.rstrip('…')}: {text}…"
+            self._publish(render_searching(title))
+        threading.Thread(target=self._skeleton_loop, args=(tok, title), daemon=True).start()
 
         def run():
             try:
@@ -3595,7 +4249,8 @@ class App:
 
     def city(self):
         name = self.store.d.get("city_name")
-        return next((i for i, c in enumerate(CITIES) if c[0] == name), 0)
+        names = [c[0] for c in CITIES]
+        return names.index(name if name in names else CITY_DEFAULT)
 
     def _clock_key(self, k):
         if k in ("u", "d"):
@@ -3682,12 +4337,27 @@ class App:
             m.empty = "Chưa có video nào ở đây"
             self.open(m)
 
+    def _skeleton_loop(self, tok, title):
+        t0 = clock()
+        while True:
+            time.sleep(0.15)
+            with self.lock:
+                if tok != self.token or self.view != "loading":
+                    return
+            img = render_searching(title, ((clock() - t0) / 1.2) % 1.0)
+            with self.lock:
+                if tok != self.token or self.view != "loading":
+                    return
+                self._publish(img)
+
     def search_async(self, q):
         with self.lock:
             self.token += 1
             tok = self.token
             self.view, self.loading_item = "loading", None
-            self._publish(render_message("Đang tìm kiếm…", q, hint="Bấm núm để hủy"))
+            title = f"Đang tìm: {q}…"
+            self._publish(render_searching(title))
+        threading.Thread(target=self._skeleton_loop, args=(tok, title), daemon=True).start()
 
         def work():
             try:
@@ -3714,7 +4384,6 @@ class App:
         old, self.procs = self.procs, []
         self.paused = False
         self.disp.reset(self._new_msess(), active=False, audio=False)
-        self.cond.notify_all()
         threading.Thread(target=kill_all, args=(old,), daemon=True).start()
         return self.gen
 
@@ -3732,6 +4401,7 @@ class App:
                 start = max(0, saved - 3)
                 self.resume_note = f"Xem tiếp từ {fmt_time(start)}"
             self.last_item = item
+            self.suspended = None
             tok = self.token
             gen = self._cancel()
             if quiet:
@@ -3739,6 +4409,7 @@ class App:
             if ctx is not None:
                 if list(ctx) != self.ctx:
                     self.played, self.trail = set(), []
+                    self.ctx_title = ""
                 self.ctx, self.ctx_i = list(ctx), idx
             self.played.add(item["id"])
             self.next_pick = None
@@ -3775,6 +4446,8 @@ class App:
     def stop(self):
         with self.lock:
             self._remember()
+            if self.cur:
+                self.suspended = None
             self._cancel()
             self.cur, self.pm, self.view = None, None, "menu"
             self.shown = self.bg = False
@@ -3802,6 +4475,12 @@ class App:
                     if all(x["id"] in self.played for x in self.ctx):
                         self.played = set()
                 self.play(self.ctx[i], ctx=self.ctx, idx=i, quiet=self.bg)
+                return
+            if not auto and self.cur and not self.store.d.get("related", True):
+                if self.view == "player" and not self.bg:
+                    self._note("Đã là bài cuối", 1.5)
+                else:
+                    self.toast("Đã là bài cuối")
                 return
             if self.bg:
                 if last and self.store.d.get("related", True):
@@ -3876,6 +4555,9 @@ class App:
 
     def toggle_pause(self):
         with self.lock:
+            if self.suspended and not self.cur:
+                self.resume_suspended()
+                return
             if self.view == "pmenu":
                 self.close_pmenu()
                 return
@@ -3884,8 +4566,6 @@ class App:
             self.paused = not self.paused
             self.disp.ctrl(b"Z", bytes([1 if self.paused else 0]))
             self.osd_until = clock() + OSD_SECONDS
-            self.osd_ver += 1
-            self.cond.notify_all()
         self._hud_update()
 
     def open_pmenu(self):
@@ -3894,9 +4574,7 @@ class App:
             self.view = "pmenu"
             self.paused = True
             self.disp.ctrl(b"Z", b"\x01")
-            self.osd_ver += 1
             self.pm = Menu("Đang phát", self._pm_entries, chev=False)
-            self.cond.notify_all()
             self._render_current()
 
     def close_pmenu(self):
@@ -3909,8 +4587,6 @@ class App:
                 self._repush()
             self.osd_until = clock() + OSD_SECONDS
             self.hud_key = None
-            self.osd_ver += 1
-            self.cond.notify_all()
         self._hud_update()
 
     def seek(self, delta=None, to=None):
@@ -3960,7 +4636,7 @@ class App:
                 return
         with self.lock:
             if gen == self.gen:
-                self._fail("Không nghe được đài này. Link có thể đã đổi, sửa trong radio.json.")
+                self._fail("Không nghe được đài này. Link có thể đã đổi, sửa trong RADIO_data.json.")
 
     def _run(self, gen, item, start):
         if is_radio(item):
@@ -4293,7 +4969,7 @@ class App:
         return {"ok": True, "volume": self.disp.volume}
 
     def api(self, name, q):
-        if name not in ("state", "list", "radio"):
+        if name not in ("state", "list", "radio", "plists"):
             self.wake()
         if name == "go":
             return self._api_go(q.get("q", "").strip())
@@ -4313,11 +4989,15 @@ class App:
                     else:
                         self.play(it, ctx=lst, idx=lst.index(it))
                 elif name == "queue":
-                    self.queue.append(slim(it))
+                    msg = self.queue_add(it)
+                    self._render_current()
+                    return {"ok": True, "msg": msg}
                 else:
                     self.store.toggle_fav(it)
                 self._render_current()
             return {"ok": True}
+        if name == "setpin":
+            return self.set_pin(q.get("v", ""))
         if name in ("qmove", "qdel", "qclear"):
             with self.lock:
                 if name == "qclear":
@@ -4340,6 +5020,25 @@ class App:
             if not 0 <= i < len(stations):
                 return {"error": "Không tìm thấy đài"}
             self.play(stations[i], ctx=stations, idx=i)
+            return {"ok": True}
+        if name == "plists":
+            return {"items": [{"id": p["id"], "title": p["title"], "count": len(p["items"])}
+                              for p in self.store.d["playlists"]]}
+        if name == "plsave":
+            msg = self.save_playlist()
+            with self.lock:
+                self._render_current()
+            return {"msg": msg}
+        if name == "plplay":
+            p = self._find_saved(q.get("id", ""))
+            if not p:
+                return {"error": "Không tìm thấy playlist"}
+            self._start_list(list(p["items"]), p["title"])
+            return {"ok": True}
+        if name == "pldel":
+            self.delete_playlist(q.get("id", ""))
+            with self.lock:
+                self._render_current()
             return {"ok": True}
         if name == "mode":
             self.set_mode(q.get("v", ""))
@@ -4380,7 +5079,7 @@ class App:
                 at = next((i for i, x in enumerate(items) if x["id"] == vid), 0)
                 with self.lock:
                     self.results, self.results_q = items, title
-                    self.play(items[at], ctx=items, idx=at)
+                    self._start_list(items, title, at)
                 return {"type": "playlist", "count": len(items)}
             if not vid:
                 return {"error": "Không đọc được playlist"}
@@ -4392,7 +5091,7 @@ class App:
         res = yt_search(q)
         with self.lock:
             self.set_results(q, res)
-            if res and self.view in ("menu", "msg", "loading"):
+            if res and self.view in ("menu", "msg", "loading", "clock"):
                 self.open_results()
         return {"type": "results", "count": len(res)}
 
@@ -4409,7 +5108,9 @@ class App:
         elif c == "prev":
             self.prev_video()
         elif c == "stop":
-            self.stop()
+            with self.lock:
+                self.suspended = None
+                self.stop()
         elif c == "fav":
             with self.lock:
                 if self.cur and not is_radio(self.cur):
@@ -4420,11 +5121,16 @@ class App:
     def _api_state(self):
         with self.lock:
             c = self.cur
-            return {"playing": bool(c) and (self.bg or self.view in ("player", "pmenu", "loading")),
+            playing = bool(c) and (self.bg or self.view in ("player", "pmenu", "loading"))
+            pos, paused = self.pos, self.paused
+            if not c and self.suspended:
+                c, pos = self.suspended
+                playing = paused = True
+            return {"playing": playing, "device": device_online(),
                     "view": self.view, "id": c["id"] if c else "",
                     "title": c["title"] if c else "", "channel": c.get("channel", "") if c else "",
-                    "pos": self.pos, "dur": (c.get("dur") or 0) if c else 0,
-                    "paused": self.paused, "fav": bool(c) and self.store.is_fav(c["id"]),
+                    "pos": pos, "dur": (c.get("dur") or 0) if c else 0,
+                    "paused": paused, "fav": bool(c) and self.store.is_fav(c["id"]),
                     "queue": len(self.queue), "bright": self.disp.bright,
                     "volume": self.disp.volume, "mode": self.store.d.get("mode", "video"),
                     "sleep": self.sleep_min, "sleep_left": self.sleep_label() if self.sleep_at else "",
@@ -4481,21 +5187,26 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
 @media (prefers-reduced-motion:no-preference){button{transition:border-color .15s}}
 #lock{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 #lock[hidden]{display:none}
+#off{margin:8px 0;padding:8px 12px;border:1px solid var(--hi);border-radius:10px;color:var(--hi);font-size:13px}
+#now.off{opacity:.45;pointer-events:none}
+#flash{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:15;background:var(--hi);color:var(--hi-ink);padding:8px 14px;border-radius:10px;font-size:14px;white-space:nowrap}
 #lock input{padding:12px;width:180px;text-align:center;font-size:24px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--txt)}
 </style></head><body>
 <form id="lock" hidden><b>Nhập mã PIN trên màn hình thiết bị</b>
 <input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Mã PIN">
 <button class="hi" type="submit">Mở</button><span class="dim" id="pm">Thiết bị: Điều khiển web</span></form>
+<div id="flash" hidden></div>
 <header>
+ <div id="off" hidden></div>
  <div class="search"><input type="text" id="q" placeholder="Tìm video, dán link video hoặc playlist" enterkeyhint="search" autocomplete="off">
  <button class="hi" id="go">Tìm</button></div>
  <div class="tabs">
   <button class="tab on" data-t="results">Kết quả</button><button class="tab" data-t="queue">Hàng đợi</button>
-  <button class="tab" data-t="radio">Radio</button><button class="tab" data-t="fav">Yêu thích</button><button class="tab" data-t="history">Đã xem</button><button class="tab" data-t="photos">Ảnh</button>
+  <button class="tab" data-t="plists">Playlist</button><button class="tab" data-t="radio">Radio</button><button class="tab" data-t="fav">Yêu thích</button><button class="tab" data-t="history">Đã xem</button><button class="tab" data-t="photos">Ảnh</button>
  </div>
 </header>
 <div id="warn" hidden></div>
-<main id="list"><p class="dim">Gõ từ khóa để tìm video. Kết quả cũng hiện trên màn hình thiết bị.</p></main>
+<main id="list"><p class="dim">Gõ từ khóa để tìm video. Kết quả cũng hiện trên thiết bị khi nó không ở màn hình đang phát.</p></main>
 <div id="now"><div class="in">
  <div id="nt">Chưa phát gì</div><div class="dim" id="nc"></div>
  <div class="bar"><span class="dim" id="tp">0:00</span><input type="range" id="prog" min="0" max="1" value="0" step="1"><span class="dim" id="td">0:00</span></div>
@@ -4516,7 +5227,8 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
   <span class="val" id="bl">80%</span></div>
  <div class="opts">
   <label>Chế độ<select id="md"><option value="video">Video</option><option value="music">Nhạc</option></select></label>
-  <label>Hẹn giờ tắt<select id="sp"><option value="0">Tắt</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option></select></label>
+  <label>Hẹn giờ tắt<select id="sp"><option value="0">Tắt</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option><option value="90">90 phút</option><option value="120">120 phút</option></select></label>
+  <button id="pinbtn" type="button">Đổi PIN</button>
   <span id="sl"></span><span id="bat"></span>
  </div>
 </div></div>
@@ -4542,14 +5254,23 @@ function card(it,i){const id=esc(it.id);
  <div class="acts"><button class="hi" onclick="act('play','${id}')">Phát</button>${q}
  <button onclick="act('fav','${id}')" aria-label="Yêu thích">${it.fav?'Bỏ Lưu':'Lưu'}</button></div></div></div>`}
 async function loadRadio(){const r=await api('radio');if(tab!=='radio')return;
- $('#list').innerHTML=(r.items||[]).map((n,i)=>`<div class="card" style="align-items:center;justify-content:space-between"><b>${esc(n)}</b><button class="hi" onclick="radio(${i})">Nghe</button></div>`).join('')||'<p class="dim">radio.json chưa có đài nào.</p>'}
+ $('#list').innerHTML=(r.items||[]).map((n,i)=>`<div class="card" style="align-items:center;justify-content:space-between"><b>${esc(n)}</b><button class="hi" onclick="radio(${i})">Nghe</button></div>`).join('')||'<p class="dim">RADIO_data.json chưa có đài nào.</p>'}
 async function radio(i){await api('radioplay?i='+i);poll()}
-async function load(){if(tab==='radio')return loadRadio();if(tab==='photos')return loadPhotos();const r=await api('list?name='+tab);const a=r.items||[];
+async function loadPlists(){const r=await api('plists');if(tab!=='plists')return;const a=r.items||[];
+ $('#list').innerHTML='<button class="hi" onclick="plSave()">Lưu danh sách đang phát</button>'+(a.map(p=>`<div class="card" style="align-items:center;justify-content:space-between"><div class="meta"><b>${esc(p.title)}</b><span class="dim">${p.count} bài</span></div><div class="acts"><button class="hi" onclick="plPlay('${esc(p.id)}')">Phát</button><button onclick="plDel('${esc(p.id)}')">Xóa</button></div></div>`).join('')||'<p class="dim">Chưa lưu playlist nào.</p>')}
+async function plSave(){const r=await api('plsave');if(r.msg)alert(r.msg);loadPlists()}
+async function plPlay(id){await api('plplay?id='+id);poll()}
+async function plDel(id){if(!confirm('Xóa playlist này?'))return;await api('pldel?id='+id);loadPlists()}
+async function load(){if(tab==='plists')return loadPlists();if(tab==='radio')return loadRadio();if(tab==='photos')return loadPhotos();const r=await api('list?name='+tab);const a=r.items||[];
  const clr=!a.length?'':tab==='queue'?`<button onclick="qop('qclear')">Xóa cả hàng đợi</button>`
  :tab==='history'?`<button onclick="clearHist()">Xóa lịch sử xem</button>`:'';
  $('#list').innerHTML=a.length?clr+a.map(card).join(''):'<p class="dim">Chưa có video nào ở đây.</p>'}
 async function qop(op,i,id,d){await api(op+'?i='+i+'&id='+id+'&d='+d);load();poll()}
-async function act(a,id){await api(a+'?id='+id+'&list='+tab);if(a!=='play')load();poll()}
+let flashTimer;
+function flash(t){const f=$('#flash');f.textContent=t;f.hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>f.hidden=true,2000)}
+async function act(a,id){const r=await api(a+'?id='+id+'&list='+tab);if(r.msg||r.error)flash(r.msg||r.error);if(a!=='play')load();poll()}
+$('#pinbtn').onclick=async()=>{const v=prompt('Nhập PIN mới (4 chữ số). Mọi điện thoại đang đăng nhập sẽ phải nhập lại.');
+ if(v===null)return;const r=await api('setpin?v='+encodeURIComponent(v.trim()));flash(r.error||'Đã đổi PIN');poll()};
 async function clearHist(){if(!confirm('Xóa toàn bộ lịch sử xem?'))return;await api('clearhist');load()}
 async function loadPhotos(){const r=await api('photos');if(tab!=='photos')return;const a=r.items||[];
  $('#list').innerHTML='<div class="card" style="flex-direction:column"><b>Thêm ảnh cho khung ảnh</b><span class="dim">Chọn ảnh, kéo để căn vị trí, kéo thanh để phóng to hoặc thu nhỏ. Khung xem trước đúng tỉ lệ màn hình thiết bị.</span><input type="file" id="pf" accept="image/*"></div><div id="crop"></div>'
@@ -4614,7 +5335,10 @@ document.addEventListener('keydown',e=>{
  if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
  if(e.key==='ArrowUp'&&e.altKey){e.preventDefault();bump(5)}
  else if(e.key==='ArrowDown'&&e.altKey){e.preventDefault();bump(-5)}});
-async function poll(){const s=await api('state');if(s.error)return;
+function link(msg){const o=$('#off');o.hidden=!msg;o.textContent=msg;$('#now').classList.toggle('off',!!msg)}
+async function poll(){const s=await api('state');
+ if(s.error){if(s.error!=='pin')link('Mất kết nối tới server trên máy tính');return}
+ link(s.device?'':'Thiết bị đang tắt hoặc mất kết nối');
  $('#nt').textContent=s.playing?s.title:'Chưa phát gì';$('#nc').textContent=s.playing?s.channel:'';
  $('#pp').textContent=s.paused?'Tiếp tục':'Tạm dừng';$('#fv').textContent=s.fav?'Bỏ Lưu':'Lưu';
  if(!drag){$('#prog').max=s.dur||1;$('#prog').value=s.pos;$('#tp').textContent=fmt(s.pos);$('#td').textContent=s.dur?fmt(s.dur):'--:--'}
@@ -4746,7 +5470,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return
         STREAM_KNOWN[0] = self.client_address[0]
-        app.wake()
+        app.on_connect()
         print("[stream] ESP32-S3 kết nối:", self.client_address[0])
         closed = threading.Event()
 
@@ -4759,7 +5483,7 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     buf += data
                     while buf:
-                        if buf[:1] in (b"#", b"!"):
+                        if buf[:1] in (b"#", b"!", b"~"):
                             nl = buf.find(b"\n")
                             if nl < 0:
                                 if len(buf) > 64:
@@ -4767,7 +5491,9 @@ class Handler(BaseHTTPRequestHandler):
                                 break
                             tag, line, buf = buf[:1], buf[1:nl], buf[nl + 1:]
                             try:
-                                if tag == b"!":
+                                if tag == b"~":
+                                    RSSI[:] = int(line), time.time()
+                                elif tag == b"!":
                                     app.on_batt(int(line))
                                 else:
                                     sess, ms = line.split(b",")
@@ -4876,10 +5602,14 @@ def beacon():
 
 
 import xml.etree.ElementTree as ET
+import html as htmllib
+from email.utils import parsedate_to_datetime
 
 NEWS_URLS = [("Tuổi Trẻ", "https://tuoitre.vn/rss/tin-moi-nhat.rss"),
              ("Thanh Niên", "https://thanhnien.vn/rss/home.rss"),
              ("Dân trí", "https://dantri.com.vn/rss/home.rss")]
+NEWS_VIS = 7
+GOLD_LAST, GOLD_PREV = {}, {}
 GOLD_URL = "https://www.vang.today/api/prices"
 FX_URL = "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx"
 PHOTO_DIR = Path(__file__).with_name("Picture_data")
@@ -4916,15 +5646,28 @@ def x_get(url, timeout=25):
         return r.read().decode("utf-8-sig", "replace").strip()
 
 
+def x_pub(s):
+    try:
+        return parsedate_to_datetime(s).astimezone().strftime("%H:%M %d/%m")
+    except Exception:
+        return ""
+
+
 def x_news():
     last = None
     for name, url in NEWS_URLS:
         try:
             root = ET.fromstring(x_get(url))
-            items = [" ".join((x.findtext("title") or "").split()) for x in root.iter("item")]
-            items = [t for t in items if t][:30]
+            items = []
+            for x in root.iter("item"):
+                title = " ".join((x.findtext("title") or "").split())
+                if not title:
+                    continue
+                desc = htmllib.unescape(re.sub(r"<[^>]+>", " ", x.findtext("description") or ""))
+                items.append({"title": title, "desc": " ".join(desc.split()), "src": name,
+                              "time": x_pub(x.findtext("pubDate"))})
             if items:
-                return items
+                return items[:30]
         except Exception as e:
             print(f"[tin] {name}: {clean(e)}")
             last = e
@@ -4934,8 +5677,14 @@ def x_news():
 def x_gold():
     d = json.loads(x_get(GOLD_URL))
     table = d["prices"] if "prices" in d else {x["type_code"]: x for x in d["data"]}
-    return [(name, float(table[code]["buy"]), float(table[code]["sell"]))
+    rows = [(name, float(table[code]["buy"]), float(table[code]["sell"]))
             for code, name in (("SJL1L10", "SJC miếng"), ("SJ9999", "Nhẫn SJC")) if code in table]
+    for name, _, sell in rows:
+        old = GOLD_LAST.get(name)
+        if old is not None and old != sell:
+            GOLD_PREV[name] = old
+        GOLD_LAST[name] = sell
+    return rows
 
 
 def x_fx():
@@ -4999,53 +5748,131 @@ def x_finish(cv, page):
     return cv.done()
 
 
-def x_draw_news(off):
+@lru_cache(maxsize=64)
+def news_lines(title, desc, src, when):
+    out = [(l, "t") for l in wrap(title, font(13, True), W - 24, 4)]
+    meta = " · ".join(x for x in (src, when) if x)
+    if meta:
+        out.append((meta, "m"))
+    out += [(l, "d") for l in wrap(desc or "Bài này không có phần tóm tắt.", font(12), W - 24, 40)]
+    return tuple(out)
+
+
+def news_of(it):
+    return news_lines(it["title"], it["desc"], it["src"], it["time"])
+
+
+def x_draw_news(items, start, sel=None):
     cv = Canvas()
-    header(cv, "Tin mới")
-    items = x_cached("tin", x_news, 600)
-    if not items:
+    n = len(items or [])
+    header(cv, "Tin mới", f"{sel + 1}/{n}" if sel is not None else (items[0]["src"] if n else ""))
+    if not n:
         centered(cv, 80, "Đang lấy tin…", font(14), DIM)
+        return x_finish(cv, PG_NEWS)
+    f, fn = font(13), font(11, True)
+    for i, it in enumerate(items[start:start + 3]):
+        idx = start + i
+        y = 31 + i * 42
+        on = idx == sel or (sel is None and i == 0)
+        cv.rr((6, y, W - 9, y + 38), 9, fill=SEL if idx == sel else PANEL,
+              outline=ACC if idx == sel else None, width=1.5)
+        cv.ell((14, y + 10, 32, y + 28), fill=ACC if on else LINE)
+        num = str(idx + 1)
+        cv.text((23 - tw(num, fn) / 2, y + 11), num, fn, WHITE)
+        for k, line in enumerate(wrap(it["title"], f, W - 62, 2)):
+            cv.text((40, y + 3 + k * 17), line, f, WHITE)
+    if sel is None:
+        page_dots(cv, PG_NEWS)
     else:
-        pages = (len(items) + 2) // 3
-        start = (off % pages) * 3
-        for i, title in enumerate(items[start:start + 3]):
-            y = 30 + i * 43
-            cv.rr((6, y + 3, 8, y + 33), 1, fill=ACC)
-            for k, line in enumerate(wrap(title, font(13), W - 24, 2)):
-                cv.text((14, y + k * 18), line, font(13), WHITE)
-    return x_finish(cv, PG_NEWS)
+        fh = font(10)
+        hint = "Xoay: chọn  ·  Bấm: đọc  ·  Trái: thoát"
+        cv.text(((W - tw(hint, fh)) / 2, 156), hint, fh, DIM)
+    return cv.done()
+
+
+def x_draw_news_read(items, sel, scroll):
+    n = len(items)
+    it = items[sel % n]
+    cv = Canvas()
+    header(cv, it["src"] or "Tin mới", f"{sel % n + 1}/{n}", chev=True)
+    lines = news_of(it)
+    scroll = min(scroll, max(0, len(lines) - NEWS_VIS))
+    ft, fm, fd = font(13, True), font(11), font(12)
+    for i, (text, kind) in enumerate(lines[scroll:scroll + NEWS_VIS]):
+        y = 32 + i * 17
+        if kind == "t":
+            cv.text((12, y), text, ft, WHITE)
+        elif kind == "m":
+            cv.text((12, y + 1), text, fm, GOLD)
+        else:
+            cv.text((12, y), text, fd, (205, 211, 226))
+    scrollbar(cv, 32, NEWS_VIS * 17, scroll, NEWS_VIS, len(lines))
+    fh = font(10)
+    hint = "Xoay: cuộn  ·  Bấm: quay lại"
+    cv.text(((W - tw(hint, fh)) / 2, 154), hint, fh, DIM)
+    return cv.done()
 
 
 def x_draw_money():
     cv = Canvas()
-    header(cv, "Vàng và tỷ giá")
-    f, fb = font(12), font(12, True)
-
-    def row(y, name, a, b, fnt=f, col=WHITE):
-        cv.text((10, y), name, fnt, col)
-        cv.text((210 - tw(a, fnt), y), a, fnt, col)
-        cv.text((W - 10 - tw(b, fnt), y), b, fnt, col)
-
+    header(cv, "Vàng và tỷ giá", "Giá bán ra")
     g, x = x_cached("vang", x_gold, 600), x_cached("tygia", x_fx, 900)
-    row(30, "Vàng (triệu/lượng)", "Mua", "Bán", fb, GOLD)
-    for i, (name, buy, sell) in enumerate(g or []):
-        row(46 + i * 16, name, f"{buy / 1e6:.1f}", f"{sell / 1e6:.1f}")
-    row(82, "Vietcombank (đồng)", "Mua CK", "Bán", fb, GOLD)
-    for i, (code, buy, sell) in enumerate(x or []):
-        row(98 + i * 15, code, buy, sell)
-    if not g:
-        row(46, "Đang lấy giá vàng…", "", "", col=DIM)
-    if not x:
-        row(98, "Đang lấy tỷ giá…", "", "", col=DIM)
+    fl, fb, fc = font(11), font(24, True), font(12, True)
+    green = (52, 199, 89)
+    for i in range(2):
+        bx = 8 + i * 156
+        cv.rr((bx, 32, bx + 147, 88), 10, fill=PANEL)
+        cv.rr((bx, 38, bx + 2, 82), 1, fill=GOLD)
+        if g and i < len(g):
+            name, buy, sell = g[i]
+            cv.text((bx + 12, 36), fit(f"{name} · triệu/lượng", fl, 126), fl, DIM)
+            cv.text((bx + 12, 50), f"{sell / 1e6:.1f}", fb, GOLD)
+            cv.text((bx + 12, 74), f"Mua {buy / 1e6:.1f}", fl, DIM)
+            d = sell - GOLD_PREV.get(name, sell)
+            if d:
+                s = f"{abs(d) / 1e6:.2f}"
+                col = green if d > 0 else ACC
+                rx = bx + 139 - tw(s, fl)
+                cv.text((rx, 55), s, fl, col)
+                if d > 0:
+                    cv.poly([(rx - 12, 65), (rx - 4, 65), (rx - 8, 58)], col)
+                else:
+                    cv.poly([(rx - 12, 58), (rx - 4, 58), (rx - 8, 65)], col)
+        elif not g:
+            cv.text((bx + 12, 54), "Đang lấy…", fl, DIM)
+    rows = x or []
+    for i in range(4):
+        bx, by = 8 + (i % 2) * 156, 95 + (i // 2) * 34
+        cv.rr((bx, by, bx + 147, by + 30), 8, fill=PANEL)
+        if i < len(rows):
+            code, _, sell = rows[i]
+            s = str(sell).replace(".00", "")
+            cv.text((bx + 10, by + 6), code, fc, WHITE)
+            cv.text((bx + 137 - tw(s, font(12)), by + 6), s, font(12), (205, 211, 226))
+    if not rows:
+        centered(cv, 118, "Đang lấy tỷ giá…", font(12), DIM)
     return x_finish(cv, PG_MONEY)
 
 
-def x_draw_photo(path):
+def photo_chip(im, x, y, text, f):
+    w = int(tw(text, f)) + 18
+    mask = _round_mask(w, 22, 11)
+    im.paste(Image.new("RGB", (w, 22), (0, 0, 0)), (x, y), mask)
+    draw_text(ImageDraw.Draw(im), (x + 9, y + 3), text, f, WHITE)
+
+
+def x_draw_photo(path, i=0, n=0):
     if path:
         try:
             with Image.open(path) as im:
                 im = ImageOps.exif_transpose(im).convert("RGB")
-                return ImageOps.pad(im, (W, H), color=(0, 0, 0))
+                im = ImageOps.pad(im, (W, H), color=(0, 0, 0))
+            photo_chip(im, 8, H - 30, time.strftime("%H:%M"), font(13, True))
+            if n > 1:
+                f2 = font(11, True)
+                label = f"{i + 1}/{n}"
+                photo_chip(im, W - 8 - int(tw(label, f2)) - 18, 8, label, f2)
+            return im
         except Exception as e:
             print("[anh]", path.name, e)
     cv = Canvas()
@@ -5055,6 +5882,17 @@ def x_draw_photo(path):
 
 
 _old_refresh, _old_key, _old_tick, _old_api = App._clock_refresh, App._clock_key, App._tick, App.api
+_old_open_clock = App.open_clock
+App.news_mode, App.news_sel, App.news_scroll = 0, 0, 0
+
+
+def _x_clock_wants(self, k):
+    return self.page == PG_NEWS and (k == "k" or (self.news_mode and k in ("K", "B")))
+
+
+def _x_open_clock(self):
+    self.news_mode = 0
+    _old_open_clock(self)
 
 
 def _x_refresh(self):
@@ -5062,9 +5900,22 @@ def _x_refresh(self):
         return _old_refresh(self)
     off = getattr(self, "x_off", 0)
     if self.page == PG_NEWS:
-        step = off + int(time.time() // 10)
-        sig = (self.page, step, id(x_cached("tin", x_news, 600)))
-        make = lambda: x_draw_news(step)
+        items = x_cached("tin", x_news, 600)
+        n = len(items or [])
+        if not n:
+            self.news_mode = 0
+        sel = self.news_sel % n if n else 0
+        if self.news_mode == 2:
+            sig = (self.page, 2, sel, self.news_scroll, id(items))
+            make = lambda: x_draw_news_read(items, sel, self.news_scroll)
+        elif self.news_mode == 1:
+            sig = (self.page, 1, sel, id(items))
+            make = lambda: x_draw_news(items, sel // 3 * 3, sel)
+        else:
+            pages = max(1, (n + 2) // 3)
+            start = ((off + int(time.time() // 10)) % pages) * 3
+            sig = (self.page, 0, start, id(items))
+            make = lambda: x_draw_news(items, start)
     elif self.page == PG_MONEY:
         sig = (self.page, id(x_cached("vang", x_gold, 600)), id(x_cached("tygia", x_fx, 900)))
         make = x_draw_money
@@ -5072,15 +5923,46 @@ def _x_refresh(self):
         files = photo_files()
         sec = self.store.d.get("photo_sec", 10)
         slot = int(time.time() // sec) if sec else 0
-        path = files[(off + slot) % len(files)] if files else None
-        sig = (self.page, path)
-        make = lambda: x_draw_photo(path)
+        i = (off + slot) % len(files) if files else 0
+        path = files[i] if files else None
+        sig = (self.page, path, time.strftime("%H:%M"))
+        make = lambda: x_draw_photo(path, i, len(files))
     if sig != self.clock_sig:
         self.clock_sig = sig
         self._publish(make(), self.page == PG_PHOTO)
 
 
 def _x_key(self, k):
+    if self.page == PG_NEWS and (k == "k" or self.news_mode):
+        items = x_cached("tin", x_news, 600) or []
+        n = len(items)
+        if self.news_mode == 0:
+            if n:
+                pages = (n + 2) // 3
+                self.news_sel = ((getattr(self, "x_off", 0) + int(time.time() // 10)) % pages) * 3
+                self.news_mode = 1
+        elif n:
+            if self.news_mode == 1:
+                if k == "u":
+                    self.news_sel = (self.news_sel - 1) % n
+                elif k == "d":
+                    self.news_sel = (self.news_sel + 1) % n
+                elif k in ("k", "r"):
+                    self.news_mode, self.news_scroll = 2, 0
+                elif k in ("l", "B", "K"):
+                    self.news_mode = 0
+            else:
+                top = max(0, len(news_of(items[self.news_sel % n])) - NEWS_VIS)
+                if k == "u":
+                    self.news_scroll = max(0, self.news_scroll - 1)
+                elif k == "d":
+                    self.news_scroll = min(top, self.news_scroll + 1)
+                elif k in ("k", "l", "B", "K"):
+                    self.news_mode = 1
+        self.idle_at = clock()
+        self.clock_sig = None
+        self._clock_refresh()
+        return
     if k in ("u", "d"):
         self.x_off = 0
     elif self.page in (PG_NEWS, PG_PHOTO):
@@ -5090,7 +5972,7 @@ def _x_key(self, k):
 
 def _x_tick(self):
     with self.lock:
-        if self.view == "clock" and self.page == PG_PHOTO:
+        if self.view == "clock" and (self.page == PG_PHOTO or self.news_mode):
             self.active_at = clock()
     _old_tick(self)
 
@@ -5110,6 +5992,29 @@ def _x_api(self, name, q):
 
 
 App._clock_refresh, App._clock_key, App._tick, App.api = _x_refresh, _x_key, _x_tick, _x_api
+App._clock_wants, App.open_clock = _x_clock_wants, _x_open_clock
+
+
+def net_watch():
+    shown = None
+    while True:
+        time.sleep(2)
+        try:
+            rssi, at = RSSI
+            bars = 0
+            if time.time() - at < 8:
+                bars = 4 if rssi >= -55 else 3 if rssi >= -67 else 2 if rssi >= -75 else 1
+            NET[0] = bars
+            state = (bars, time.strftime("%H:%M"), BATT[0])
+            app = globals().get("app")
+            if app and state != shown:
+                shown = state
+                app.refresh_status()
+        except Exception as e:
+            print("[wifi]", clean(e))
+
+
+threading.Thread(target=net_watch, daemon=True).start()
 
 
 if __name__ == "__main__":
