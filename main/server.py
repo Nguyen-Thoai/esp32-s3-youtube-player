@@ -88,7 +88,7 @@ VIDEO_LEAD_MS = 4000
 UDP_KBPS = 10000
 AUDIO_DIRECT_TIMEOUT = 8.0
 AUDIO_PIPE_TIMEOUT = 40.0
-SEND_MAX = 96 * 1024
+SEND_MAX = 16 * 1024
 MAX_TFRAME = 60000
 SEEK_DEBOUNCE = 0.45
 QUICK_TOPICS = ["nhạc trẻ", "lofi chill", "tin tức hôm nay", "bóng đá", "game", "nấu ăn",
@@ -967,9 +967,11 @@ def header(cv, title, right="", logo=False, chev=False, status=True):
 def toast_pill(cv, toast):
     f = font(13, True)
     toast = fit(toast, f, W - 60)
-    w = tw(toast, f) + 24
-    x0, x1 = (W - w) / 2, (W + w) / 2
-    cv.rr((x0, H - 32, x1, H - 8), 12, fill=(0, 0, 0), outline=ACC)
+    w, h = int(tw(toast, f)) + 24, 25
+    pill = Canvas(w, h, (0, 0, 0))
+    pill.rr((0, 0, w - 1, h - 1), 12, fill=(0, 0, 0), outline=ACC)
+    x0 = (W - w) // 2
+    cv.paste(pill.done(), (x0, H - 32), _round_mask(w, h, 12))
     cv.text((x0 + 12, H - 29), toast, f, WHITE)
 
 
@@ -1041,6 +1043,37 @@ def draw_empty(cv, m):
 LIST_ROW, LIST_HEAD = 27, 18
 
 
+def draw_row(cv, e, y, sel, editing=False):
+    fl, fs, fh = font(14), font(12), font(10, True)
+    if e.head:
+        cv.text((14, y + 3), e.label, fh, DIM)
+        cv.rr((14 + tw(e.label, fh) + 8, y + 10, W - 14, y + 10), 0, fill=LINE)
+        return
+    x = 14
+    if e.icon:
+        cv.ell((13, y + 2, 33, y + 22), fill=(255, 69, 58, 70) if sel else (255, 255, 255, 14))
+        icon(cv, e.icon, 23, y + 12, WHITE if sel else DIM)
+        x = 40
+    elif e.fav:
+        star(cv, 20, y + 12, 6, GOLD)
+        x = 32
+    sub = e.sub.strip("<> ") if e.adj else e.sub
+    sw = 0
+    if sub:
+        sw = tw(sub, fs)
+        if e.adj:
+            px = W - 16 - sw - 22
+            cv.rr((px, y + 3, W - 14, y + 21), 9, fill=ACC if sel and editing else (255, 69, 58, 110) if sel else (255, 255, 255, 18),
+                  outline=GOLD if sel and editing else None)
+            cv.line([(px + 8, y + 8), (px + 5, y + 12), (px + 8, y + 16)], WHITE if sel else DIM, 1.5)
+            cv.line([(W - 22, y + 8), (W - 19, y + 12), (W - 22, y + 16)], WHITE if sel else DIM, 1.5)
+            cv.text((px + 13, y + 4), sub, fs, WHITE)
+            sw += 30
+        else:
+            cv.text((W - 16 - sw, y + 5), sub, fs, DIM)
+    cv.text((x, y + 3), fit(e.label, fl, W - 16 - x - sw - 8), fl, WHITE)
+
+
 def render_list(m, toast="", pos=None):
     cv = Canvas()
     n = len(m.entries)
@@ -1059,7 +1092,6 @@ def render_list(m, toast="", pos=None):
 
     at = m.idx if pos is None else pos
     scroll = max(0.0, min(offset(at) - 2 * rh, total - view)) if n else 0.0
-    fl, fs, fh = font(14), font(12), font(10, True)
     if n:
         hy = round(y0 + offset(at) - scroll)
         cv.rr((4, hy, W - 9, hy + rh - 3), 8, fill=SEL)
@@ -1068,34 +1100,7 @@ def render_list(m, toast="", pos=None):
         y = round(y0 + offs[i] - scroll)
         if y > y0 + view or y + hs[i] < y0:
             continue
-        if e.head:
-            cv.text((14, y + 3), e.label, fh, DIM)
-            cv.rr((14 + tw(e.label, fh) + 8, y + 10, W - 14, y + 10), 0, fill=LINE)
-            continue
-        sel = i == m.idx
-        x = 14
-        if e.icon:
-            cv.ell((13, y + 2, 33, y + 22), fill=(255, 69, 58, 70) if sel else (255, 255, 255, 14))
-            icon(cv, e.icon, 23, y + 12, WHITE if sel else DIM)
-            x = 40
-        elif e.fav:
-            star(cv, 20, y + 12, 6, GOLD)
-            x = 32
-        sub = e.sub.strip("<> ") if e.adj else e.sub
-        sw = 0
-        if sub:
-            sw = tw(sub, fs)
-            if e.adj:
-                px = W - 16 - sw - 22
-                cv.rr((px, y + 3, W - 14, y + 21), 9, fill=ACC if sel and m.editing else (255, 69, 58, 110) if sel else (255, 255, 255, 18),
-                      outline=GOLD if sel and m.editing else None)
-                cv.line([(px + 8, y + 8), (px + 5, y + 12), (px + 8, y + 16)], WHITE if sel else DIM, 1.5)
-                cv.line([(W - 22, y + 8), (W - 19, y + 12), (W - 22, y + 16)], WHITE if sel else DIM, 1.5)
-                cv.text((px + 13, y + 4), sub, fs, WHITE)
-                sw += 30
-            else:
-                cv.text((W - 16 - sw, y + 5), sub, fs, DIM)
-        cv.text((x, y + 3), fit(e.label, fl, W - 16 - x - sw - 8), fl, WHITE)
+        draw_row(cv, e, y, i == m.idx, m.editing)
     if not n:
         draw_empty(cv, m)
     if total > view:
@@ -1161,6 +1166,21 @@ def grid_cell(i, n, cols=4):
     return i % cols, 1
 
 
+def draw_cell(cv, e, x, y, sel):
+    tw_ = 75
+    fl, fb = font(11, True), font(9, True)
+    cx, cy = x + tw_ / 2, y + 21
+    rad = 13
+    cv.ell((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 69, 58, 80) if sel else (255, 255, 255, 14))
+    icon(cv, e.icon or "play", cx, cy, WHITE if sel else DIM)
+    for k, line in enumerate(wrap(e.label, fl, tw_ - 8, 2)):
+        cv.text((x + (tw_ - tw(line, fl)) / 2, y + 38 + k * 13), line, fl, WHITE if sel else (205, 211, 226))
+    if e.sub:
+        bw = tw(e.sub, fb) + 8
+        cv.rr((x + tw_ - bw - 4, y + 4, x + tw_ - 4, y + 16), 6, fill=ACC if sel else LINE)
+        cv.text((x + tw_ - bw, y + 4), e.sub, fb, WHITE)
+
+
 def render_grid(m, toast="", pos=None):
     cv = Canvas()
     header(cv, m.title, "", logo=True)
@@ -1169,7 +1189,6 @@ def render_grid(m, toast="", pos=None):
     rows = (n + cols - 1) // cols
     sel_row = m.idx // cols
     top = max(0, min(sel_row - 1, rows - 2)) if rows > 2 else 0
-    fl, fb = font(11, True), font(9, True)
     vis = range(top * cols, min(n, (top + 2) * cols))
 
     def box(col, row):
@@ -1183,19 +1202,8 @@ def render_grid(m, toast="", pos=None):
         x, y = box(col, row)
         cv.rr((x, y, x + tw_ - 1, y + th_ - 1), 11, fill=SEL, outline=ACC, width=2)
     for i in vis:
-        e = m.entries[i]
         x, y = box(i % cols, i // cols)
-        sel = i == m.idx
-        cx, cy = x + tw_ / 2, y + 21
-        rad = 13
-        cv.ell((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 69, 58, 80) if sel else (255, 255, 255, 14))
-        icon(cv, e.icon or "play", cx, cy, WHITE if sel else DIM)
-        for k, line in enumerate(wrap(e.label, fl, tw_ - 8, 2)):
-            cv.text((x + (tw_ - tw(line, fl)) / 2, y + 38 + k * 13), line, fl, WHITE if sel else (205, 211, 226))
-        if e.sub:
-            bw = tw(e.sub, fb) + 8
-            cv.rr((x + tw_ - bw - 4, y + 4, x + tw_ - 4, y + 16), 6, fill=ACC if sel else LINE)
-            cv.text((x + tw_ - bw, y + 4), e.sub, fb, WHITE)
+        draw_cell(cv, m.entries[i], x, y, i == m.idx)
     if rows > 2:
         track = 2 * th_ + gap
         th = max(12, track * 2 // rows)
@@ -1273,6 +1281,98 @@ def render_power_off(phase=0.0):
     cv.text(((W - tw(t1, f1)) / 2, 105), t1, f1, WHITE)
     cv.text(((W - tw(t2, f2)) / 2, 131), t2, f2, DIM)
     return cv.done()
+
+
+NAT_MAX_H = 720
+NAT_MAX_ITEMS = 64
+NAT_MAX_BYTES = 150000
+
+
+def rle_img(img):
+    return rle16(np.ascontiguousarray(to565(img)).ravel())
+
+
+def native_layout(m):
+    grid = m.kind == "grid"
+    items = []
+    if grid:
+        n = len(m.entries)
+        rows = (n + 3) // 4
+        content_h, view_h = rows * 70, 136
+        for i in range(n):
+            row = i // 4
+            top = max(0, min(row - 1, rows - 2)) if rows > 2 else 0
+            items.append((4 + (i % 4) * 79, row * 70, 75, 66, top * 70))
+        track = 136
+        thumb = max(12, track * 2 // rows) if rows > 2 else 0
+        bar_x, bar_w, max_scroll = W - 3, 2, max(0, rows - 2) * 70
+    else:
+        hs = [LIST_HEAD if e.head else LIST_ROW for e in m.entries]
+        offs = [0]
+        for h in hs:
+            offs.append(offs[-1] + h)
+        content_h, view_h, view = offs[-1], H - 31, 5 * LIST_ROW
+        for i, e in enumerate(m.entries):
+            if not e.head:
+                scroll = max(0, min(offs[i] - 2 * LIST_ROW, content_h - view))
+                items.append((4, offs[i], W - 12, LIST_ROW - 2, scroll))
+        track = view
+        thumb = max(10, int(view * view / content_h)) if content_h > view else 0
+        bar_x, bar_w, max_scroll = W - 5, 3, max(0, content_h - view)
+    return content_h, view_h, items, (bar_x, bar_w, track, thumb, max_scroll)
+
+
+def native_index(m):
+    return sum(1 for e in m.entries[:m.idx] if not e.head)
+
+
+def native_content(m, anim):
+    content_h, view_h, items, bar = native_layout(m)
+    if not items or len(items) > NAT_MAX_ITEMS or content_h > NAT_MAX_H:
+        return None
+    grid = m.kind == "grid"
+    imgs = []
+    for sel in (False, True):
+        cv = Canvas(W, content_h)
+        if grid:
+            for i, e in enumerate(m.entries):
+                x, y = items[i][0], items[i][1]
+                cv.rr((x, y, x + 74, y + 65), 11, fill=PANEL)
+                draw_cell(cv, e, x, y, sel)
+        else:
+            y = 0
+            for e in m.entries:
+                draw_row(cv, e, y, sel)
+                y += LIST_HEAD if e.head else LIST_ROW
+        imgs.append(np.ascontiguousarray(to565(cv.done())).ravel())
+    imgs = [rle16(imgs[0]), rle16(imgs[0] ^ imgs[1])]
+    accel = 0 if grid or len(items) <= ACCEL_MIN_ITEMS else 1
+    head = struct.pack(">BBHHHHHHHH", 1 if grid else 0, accel, int(ANIM_TIME * 1000) if anim else 0,
+                       len(items), content_h, view_h, *bar[:4]) + struct.pack(">H", bar[4])
+    head += b"".join(struct.pack(">HHHHH", *it) for it in items)
+    data = head + struct.pack(">I", len(imgs[0])) + imgs[0] + imgs[1]
+    return data if len(data) <= NAT_MAX_BYTES else None
+
+
+def native_state(m, ack):
+    cv = Canvas(W, 31)
+    if m.kind == "grid":
+        header(cv, m.title, "", logo=True)
+    else:
+        n = len(m.entries)
+        header(cv, m.title, f"{m.idx + 1}/{n}" if n else "", chev=m.chev)
+    return struct.pack(">HH", ack, native_index(m)) + rle_img(cv.done())
+
+
+def digit_atlas():
+    gw, gh, f = 8, 16, font(12)
+    img = Image.new("RGB", (gw * 11, gh), BG)
+    d = ImageDraw.Draw(img)
+    adv = []
+    for i, ch in enumerate("0123456789:"):
+        draw_text(d, (i * gw, 0), ch, f, WHITE)
+        adv.append(max(1, min(gw, round(tw(ch, f)))))
+    return struct.pack(">BB11B", gw, gh, *adv) + rle_img(img)
 
 
 def render_menu(m, toast="", pos=None):
@@ -1566,7 +1666,7 @@ def render_music_top(item, paused, volume, note, buffering):
     sl = draw_status(cv)
     x = ax + ART + 12
     maxw = W - x - 12
-    f0, f1, f2, f3 = font(10, True), font(15, True), font(12), font(11)
+    f0, f1, f2 = font(10, True), font(15, True), font(12)
     if note:
         fn = font(11, True)
         cv.text((x, level_with_clock(fn, "ANG")), fit(note, fn, sl - x - 8), fn, GOLD)
@@ -1591,7 +1691,7 @@ def render_music_top(item, paused, volume, note, buffering):
     return cv.done()
 
 
-def render_music_bottom(item, pos, paused, preview):
+def render_music_bottom(item, pos, paused, preview, native=False):
     oy = MUSIC_SPLIT
     cv = Canvas(W, H - oy)
     f2 = font(12)
@@ -1606,12 +1706,13 @@ def render_music_bottom(item, pos, paused, preview):
     by, bx0, bx1 = 138 - oy, 12, W - 12
     live = is_radio(item)
     cv.rr((bx0, by - 2, bx1, by + 2), 2, fill=ACC if live else (70, 78, 104))
-    if dur:
+    if dur and not native:
         px = max(bx0 + 3, bx0 + (bx1 - bx0) * min(1.0, pos / dur))
         cv.rr((bx0, by - 2, px, by + 2), 2, fill=ACC)
         cv.ell((px - 5, by - 5, px + 5, by + 5), fill=WHITE)
     tot = "TRỰC TIẾP" if live else fmt_time(dur) if dur else "--:--"
-    cv.text((bx0, by + 7), fmt_time(pos), f2, GOLD if preview else WHITE)
+    if not native:
+        cv.text((bx0, by + 7), fmt_time(pos), f2, GOLD if preview else WHITE)
     cv.text((bx1 - tw(tot, f2), by + 7), tot, f2, (205, 211, 226))
     cx, cy = W / 2, by + 15
     if paused:
@@ -1625,7 +1726,7 @@ def render_music_bottom(item, pos, paused, preview):
 MUSIC_TOP = {}
 
 
-def render_music(item, pos, paused, preview, volume, note="", buffering=False):
+def render_music(item, pos, paused, preview, volume, note="", buffering=False, native=False):
     key = (item["id"], item.get("title"), item.get("channel"), paused, volume, note,
            buffering, THUMB_VER[0], BATT[0], NET[0], time.strftime("%H:%M"))
     top = MUSIC_TOP.get(key)
@@ -1636,7 +1737,7 @@ def render_music(item, pos, paused, preview, volume, note="", buffering=False):
         MUSIC_TOP[key] = top
     img = Image.new("RGB", (W, H), BG)
     img.paste(top, (0, 0))
-    img.paste(render_music_bottom(item, pos, paused, preview), (0, MUSIC_SPLIT))
+    img.paste(render_music_bottom(item, pos, paused, preview, native), (0, MUSIC_SPLIT))
     return img
 
 
@@ -2462,6 +2563,7 @@ class Display:
         self.dim = False
         self.night = False
         self.off = False
+        self.native = False
 
     def push(self, kind, data):
         with self.cond:
@@ -2470,12 +2572,19 @@ class Display:
             for i, (t, _) in enumerate(self.q):
                 if t == "C":
                     last_c = i
-            self.q = deque(x for i, x in enumerate(self.q) if not (x[0] == "U" and i > last_c))
-            self.q.append(("U", frame_msg(kind, data)))
+            q = [x for i, x in enumerate(self.q) if not (x[0] == "U" and i > last_c)]
+            q.insert(last_c + 1, ("U", frame_msg(kind, data)))
+            self.q = deque(q)
             self.cond.notify_all()
 
     def ctrl(self, tag, payload=b""):
         with self.cond:
+            self.q.append(("C", frame_msg(tag, payload)))
+            self.cond.notify_all()
+
+    def ctrl_latest(self, tag, payload):
+        with self.cond:
+            self.q = deque(x for x in self.q if not (x[0] == "C" and x[1][:1] == tag))
             self.q.append(("C", frame_msg(tag, payload)))
             self.cond.notify_all()
 
@@ -2604,6 +2713,8 @@ class App:
         self.anim_gen, self.anim_menu, self.anim_at = 0, None, None
         self.anim_from, self.anim_t0 = None, 0.0
         self.anim_ev = threading.Event()
+        self.native_sig = None
+        self.key_count = 0
         threading.Thread(target=self._anim_loop, daemon=True).start()
         if not self.store.d.get("pin") or not self.store.d.get("token"):
             self.store.d["pin"] = f"{secrets.randbelow(10000):04d}"
@@ -2639,7 +2750,25 @@ class App:
         self.rcache[sig] = res
         return res
 
+    def _native_ok(self, m):
+        return (self.disp.native and self.view == "menu" and not m.editing and not self._toast_now()
+                and (m is self.stack[0] or m.title == "Cài đặt"))
+
+    def _publish_native(self, m):
+        anim = bool(self.store.d.get("anim", True))
+        sig = (m.title, m.kind, anim, tuple((e.label, e.sub, e.fav, e.icon, e.head) for e in m.entries))
+        if sig != self.native_sig:
+            content = native_content(m, anim)
+            if content is None:
+                return False
+            self.disp.ctrl_latest(b"N", content)
+            self.native_sig = sig
+        self.disp.push(b"n", native_state(m, self.key_count))
+        return True
+
     def _publish_menu(self, m):
+        if self._native_ok(m) and self._publish_native(m):
+            return
         kind, data = self._menu_pack(m, self._toast_now())
         self.disp.push(kind, data)
 
@@ -3095,6 +3224,9 @@ class App:
         time.sleep(0.3)
         with self.lock:
             cur, view, pos = self.cur, self.view, self.pos
+            if view == "menu":
+                self.native_sig = None
+                self._show_menu()
         if not cur:
             return
         if is_radio(cur):
@@ -3161,10 +3293,13 @@ class App:
                     if dur:
                         pos = min(pos, dur)
                 viz = self.store.d.get("viz", True)
+                native = self.disp.native and bool(dur) and not preview and not is_radio(cur)
                 ppx = int(296 * min(1.0, pos / dur)) if dur else 0
-                key = ("m", cur["id"], int(pos), ppx, paused, preview, dur, cur.get("title"),
+                tick = ("n", self.msess, self.ms_start) if native else (int(pos), ppx)
+                key = ("m", cur["id"], tick, paused, preview, dur, cur.get("title"),
                 cur.get("channel"), THUMB_VER[0], volume, note, buffering, viz, BATT[0],
                 NET[0], time.strftime("%H:%M"))
+                sess, start_ms = self.msess, int(self.ms_start * 1000)
             else:
                 key = (show, cur["id"], int(pos) if show else 0, paused,
                        cur.get("dur") or 0, cur.get("title"), preview, BATT[0] if show else None)
@@ -3172,8 +3307,15 @@ class App:
                 return
             self.hud_key = key
         if music:
-            img = render_music(cur, pos, paused, preview, volume, note, buffering)
-            if viz:
+            img = render_music(cur, pos, paused, preview, volume, note, buffering, native)
+            if native:
+                head = struct.pack(">HIIB", sess, start_ms, int(dur * 1000), 1 if viz else 0)
+                kind, data = b"p", head + rle_img(img)
+            if native and len(data) <= MAX_FRAME:
+                pass
+            elif native:
+                kind, data = pack_ui(render_music(cur, pos, paused, preview, volume, note, buffering), True)
+            elif viz:
                 kind, data = b"u", rle16(np.ascontiguousarray(to565(img)).ravel())
             else:
                 kind, data = pack_ui(img, True)
@@ -3478,7 +3620,8 @@ class App:
             self.go_home()
         if m.entries and m.entries[m.idx].head:
             m.move(-1 if k in ("u", "U") else 1)
-        if self.store.d.get("anim", True) and m.entries and self._showing(m) and m.idx != before:
+        if (self.store.d.get("anim", True) and m.entries and self._showing(m) and m.idx != before
+                and not self._native_ok(m)):
             self._animate(m, before)
         else:
             self.anim_gen += 1
@@ -4336,6 +4479,8 @@ class App:
             m = Menu(f"Tìm: {q}" if q else "Kết quả", lambda: self.video_entries(res), "video")
             m.empty = "Chưa có video nào ở đây"
             self.open(m)
+            if res:
+                self._prefetch(res[0]["id"])
 
     def _skeleton_loop(self, tok, title):
         t0 = clock()
@@ -5470,6 +5615,9 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return
         STREAM_KNOWN[0] = self.client_address[0]
+        with app.lock:
+            app.disp.native = self.headers.get("X-Native") == "1"
+            app.native_sig, app.key_count, app.hud_key = None, 0, None
         app.on_connect()
         print("[stream] ESP32-S3 kết nối:", self.client_address[0])
         closed = threading.Event()
@@ -5504,6 +5652,7 @@ class Handler(BaseHTTPRequestHandler):
                             ch = KEYMAP.get(chr(buf[0]), chr(buf[0]))
                             buf = buf[1:]
                             if ch in "udlrkUDLRKBHG":
+                                app.key_count = (app.key_count + 1) & 0xFFFF
                                 try:
                                     app.key(ch)
                                 except Exception as e:
@@ -5521,7 +5670,9 @@ class Handler(BaseHTTPRequestHandler):
             disp.client += 1
             me = disp.client
             disp.q = deque()
-            if disp.ui:
+            if disp.native:
+                disp.q.append(("C", frame_msg(b"F", digit_atlas())))
+            if disp.ui and disp.ui[0] not in (b"n", b"p"):
                 disp.q.append(("U", frame_msg(*disp.ui)))
             disp.cond.notify_all()
         threading.Thread(target=app.resync, daemon=True).start()
