@@ -186,6 +186,12 @@ volatile int32_t swBase = 0;
 volatile int64_t swT0 = 0;
 volatile uint32_t decEmaUs = 20000;
 
+const int VIZ_N = 32, VIZ_Y = 99, VIZ_H = 32, VIZ_BASE = 130 - VIZ_Y;
+const int VFFT = 1024, VRING = 8192;
+const uint32_t VIZ_MS = 16;
+int16_t vizRing[VRING];
+volatile bool vizOn = false;
+
 static inline int64_t audioPosUsLocked(int64_t nowUs) {
   int64_t ahead = aPlayEndUs - nowUs;
   if (ahead < 0) ahead = 0;
@@ -409,9 +415,148 @@ void decodeJpeg(const uint8_t* data, uint32_t len, bool lay) {
   xSemaphoreGive(layerMtx);
 }
 
+static float vRe[VFFT], vIm[VFFT], vWin[VFFT], vCos[VFFT / 2], vSin[VFFT / 2];
+static uint16_t vLo[VIZ_N], vHi[VIZ_N];
+static float vLvl[VIZ_N], vPeak[VIZ_N];
+
+static void vizInit(uint32_t rate) {
+  static uint32_t cur = 0;
+  if (rate == cur) return;
+  cur = rate;
+  for (int i = 0; i < VFFT; i++) vWin[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (VFFT - 1));
+  for (int i = 0; i < VFFT / 2; i++) {
+    vCos[i] = cosf(-6.2831853f * i / VFFT);
+    vSin[i] = sinf(-6.2831853f * i / VFFT);
+  }
+  float binHz = rate / 2.0f / VFFT;
+  float top = rate / 4.0f - 1;
+  if (top > 8000) top = 8000;
+  for (int b = 0; b < VIZ_N; b++) {
+    int lo = (int)ceilf(60.0f * powf(top / 60.0f, (float)b / VIZ_N) / binHz);
+    int hi = (int)ceilf(60.0f * powf(top / 60.0f, (float)(b + 1) / VIZ_N) / binHz);
+    vLo[b] = lo;
+    vHi[b] = hi > lo ? hi : lo + 1;
+  }
+}
+
+static void vizFft() {
+  for (int i = 1, j = 0; i < VFFT; i++) {
+    int bit = VFFT >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j |= bit;
+    if (i < j) {
+      float t = vRe[i]; vRe[i] = vRe[j]; vRe[j] = t;
+    }
+  }
+  for (int len = 2; len <= VFFT; len <<= 1) {
+    int step = VFFT / len;
+    for (int i = 0; i < VFFT; i += len) {
+      for (int k = 0; k < len / 2; k++) {
+        float wr = vCos[k * step], wi = vSin[k * step];
+        int a = i + k, b = a + len / 2;
+        float xr = vRe[b] * wr - vIm[b] * wi;
+        float xi = vRe[b] * wi + vIm[b] * wr;
+        vRe[b] = vRe[a] - xr; vIm[b] = vIm[a] - xi;
+        vRe[a] += xr; vIm[a] += xi;
+      }
+    }
+  }
+}
+
+// Phân tích đúng đoạn âm thanh đang ra loa (đã trừ phần còn nằm trong DMA)
+static bool vizTargets(float* out) {
+  if (!audioMode || !audioStarted || paused) return false;
+  portENTER_CRITICAL(&clkMux);
+  int64_t us = audioPosUsLocked(esp_timer_get_time());
+  uint32_t written = aWritten, rate = aRate;
+  portEXIT_CRITICAL(&clkMux);
+  uint32_t end = (uint32_t)(us * rate / 1000000LL);
+  if (end > written) end = written;
+  if (end < VFFT * 2) return false;
+  vizInit(rate);
+  uint32_t p = end - VFFT * 2;
+  for (int i = 0; i < VFFT; i++, p += 2) {
+    int32_t v = (int32_t)vizRing[p & (VRING - 1)] + vizRing[(p + 1) & (VRING - 1)];
+    vRe[i] = v / 65536.0f * vWin[i];
+    vIm[i] = 0;
+  }
+  vizFft();
+  for (int b = 0; b < VIZ_N; b++) {
+    float m = 0;
+    for (int k = vLo[b]; k < vHi[b] && k <= VFFT / 2; k++) {
+      float e = vRe[k] * vRe[k] + vIm[k] * vIm[k];
+      if (e > m) m = e;
+    }
+    float db = 20.0f * log10f(sqrtf(m) / (VFFT / 4.0f) + 1e-6f) + b * 12.0f / VIZ_N;
+    float l = (db + 60.0f) / 45.0f;
+    out[b] = l < 0 ? 0 : (l > 1 ? 1 : l);
+  }
+  return true;
+}
+
+static uint16_t vizMix(int r, int g, int b, int a) {
+  r = 10 + (r - 10) * a / 255;
+  g = 12 + (g - 12) * a / 255;
+  b = 19 + (b - 19) * a / 255;
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+
+static void vizRow(int x, int y, uint16_t c) {
+  uint16_t* d = fb + (VIZ_Y + y) * SCR_W + x;
+  for (int i = 0; i < 5; i++) d[i] = c;
+}
+
+static void vizRender() {
+  uint16_t bg = vizMix(10, 12, 19, 255);
+  uint16_t* s = fb + VIZ_Y * SCR_W;
+  for (int i = 0; i < SCR_W * VIZ_H; i++) s[i] = bg;
+  for (int b = 0; b < VIZ_N; b++) {
+    int x = 14 + b * 37 / 4;
+    float h = 2 + vLvl[b] * 24;
+    int full = (int)h;
+    int a = 115 + (int)(140 * vLvl[b]);
+    uint16_t c = vizMix(255, 69, 58, a);
+    for (int y = VIZ_BASE - full; y < VIZ_BASE; y++) vizRow(x, y, c);
+    vizRow(x, VIZ_BASE - full - 1, vizMix(255, 69, 58, (int)(a * (h - full))));
+    int py = VIZ_BASE - (int)(2 + vPeak[b] * 24 + 0.5f) - 4;
+    uint16_t gold = vizMix(255, 196, 0, 255);
+    vizRow(x, py, gold);
+    vizRow(x, py + 1, gold);
+  }
+}
+
+static void vizFrame() {
+  static uint32_t last = 0;
+  uint32_t now = millis();
+  if (now - last < VIZ_MS) return;
+  float dt = (now - last > 100 ? 100 : now - last) / 1000.0f;
+  last = now;
+  float tgt[VIZ_N];
+  bool live = vizTargets(tgt);
+  float up = 1 - expf(-dt / 0.02f);
+  float down = 1 - expf(-dt / 0.15f);
+  for (int b = 0; b < VIZ_N; b++) {
+    float t = live ? tgt[b] : 0;
+    vLvl[b] += (t - vLvl[b]) * (t > vLvl[b] ? up : down);
+    if (vLvl[b] < 0.005f) vLvl[b] = 0;
+    float pk = vPeak[b] - 0.6f * dt;
+    vPeak[b] = pk > vLvl[b] ? pk : vLvl[b];
+  }
+  vizRender();
+  tft.startWrite();
+  tft.pushImage(0, VIZ_Y, SCR_W, VIZ_H, (const lgfx::rgb565_t*)(fb + VIZ_Y * SCR_W));
+  tft.endWrite();
+}
+
 void showUI(int i) {
-  if (uiKind[i] == 'U') {
+  char k = uiKind[i];
+  vizOn = false;
+  if (k == 'U' || k == 'u') {
     if (rleDecode(uiBuf[i], uiLen[i], fb, (size_t)SCR_W * SCR_H)) {
+      if (k == 'u') {
+        vizRender();
+        vizOn = true;
+      }
       tft.startWrite();
       tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
       tft.endWrite();
@@ -422,6 +567,7 @@ void showUI(int i) {
 }
 
 void drawStatus(char* text) {
+  vizOn = false;
   int nl = 1;
   for (char* c = text; *c; c++) if (*c == '\n') nl++;
   const int lh = 20;
@@ -499,6 +645,8 @@ void displayTask(void*) {
       continue;
     }
 
+    if (vizOn && !videoMode) vizFrame();
+
     uint32_t waitMs = active ? 10 : 100;
     if (active) {
       if (audioMode && !audioStarted && !paused && vCount > 0 && millis() - sessT0 > AUDIO_FALLBACK_MS) {
@@ -569,6 +717,7 @@ void displayTask(void*) {
       }
     }
     if (ramping && waitMs > 5) waitMs = 5;
+    if (vizOn && waitMs > 4) waitMs = 4;
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitMs));
   }
 }
@@ -750,6 +899,9 @@ void audioTask(void*) {
       st[2 * i + 1] = v;
     }
 
+    uint32_t wp = aWritten;
+    for (int i = 0; i < n; i++) vizRing[(wp + i) & (VRING - 1)] = mono[i];
+
     size_t wr = 0;
     int64_t t0 = esp_timer_get_time();
     i2s_channel_write(i2sTx, st, (size_t)n * 4, &wr, portMAX_DELAY);
@@ -808,9 +960,17 @@ uint32_t lastBat = 0;
 volatile bool batNow = true;
 
 uint32_t batteryMv() {
+  uint16_t s[48];
+  for (int i = 0; i < 48; i++) {
+    uint16_t v = analogReadMilliVolts(PIN_BAT);
+    int j = i;
+    while (j > 0 && s[j - 1] > v) { s[j] = s[j - 1]; j--; }
+    s[j] = v;
+    delayMicroseconds(37);
+  }
   uint32_t sum = 0;
-  for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(PIN_BAT);
-  return sum / 8 * BAT_DIV;
+  for (int i = 12; i < 36; i++) sum += s[i];
+  return sum / 24 * BAT_DIV;
 }
 volatile bool ctrlUp = false;
 
@@ -834,10 +994,33 @@ void flushKeys() {
     lastRep = now;
     n += snprintf((char*)buf + n, sizeof(buf) - n, "#%u,%d\n", (unsigned)curSess, (int)reportMs());
   }
-  if (ctrlUp && (batNow || now - lastBat >= BAT_EVERY_MS)) {
-    batNow = false;
-    lastBat = now;
-    n += snprintf((char*)buf + n, sizeof(buf) - n, "!%u\n", (unsigned)batteryMv());
+
+  static uint32_t lastRead = 0, sentMv = 0, hist[11];
+  static int cnt = 0, pos = 0;
+  if (ctrlUp && (batNow || now - lastRead >= 500)) {
+    lastRead = now;
+    hist[pos] = batteryMv();
+    pos = (pos + 1) % 11;
+    if (cnt < 11) cnt++;
+    uint32_t t[11];
+    for (int i = 0; i < cnt; i++) {
+      int j = i;
+      while (j > 0 && t[j - 1] > hist[i]) { t[j] = t[j - 1]; j--; }
+      t[j] = hist[i];
+    }
+    uint32_t mv = t[cnt / 2];
+    if (batNow || abs((int)mv - (int)sentMv) >= 20 || now - lastBat >= BAT_EVERY_MS) {
+      batNow = false;
+      lastBat = now;
+      sentMv = mv;
+      n += snprintf((char*)buf + n, sizeof(buf) - n, "!%u\n", (unsigned)mv);
+    }
+  }
+
+  static uint32_t lastRssi = 0;
+  if (ctrlUp && now - lastRssi >= 2000) {
+    lastRssi = now;
+    n += snprintf((char*)buf + n, sizeof(buf) - n, "~%d\n", (int)WiFi.RSSI());
   }
   if (n && client.connected()) client.write(buf, n);
 }
@@ -960,7 +1143,9 @@ void portalPrepare() {
 
 bool bootHold() {
   if (digitalRead(PIN_ENC_SW) != LOW) return false;
-  postStatus("Giu nut de cai dat WiFi...");
+  char m[] = "Giu nut de cai dat WiFi...";
+  drawStatus(m);
+  portalUsed = true;
   uint32_t t = millis();
   while (millis() - t < 1500) {
     if (digitalRead(PIN_ENC_SW) != LOW) return false;
@@ -1208,6 +1393,9 @@ void sleepNow(bool deep) {
   WiFi.mode(WIFI_STA);
   WiFi.begin();
   wifiTune();
+  uint8_t on = 200;
+  xQueueOverwrite(brightQ, &on);
+  wakeDisplay();
 }
 
 void netTask(void*) {
@@ -1236,6 +1424,7 @@ void netTask(void*) {
 
     uint8_t hdr[5];
     char msgbuf[64];
+    bool slept = false;
     for (;;) {
       if (!readN(hdr, 5, 6000)) break;
       char type = (char)hdr[0];
@@ -1361,7 +1550,7 @@ void netTask(void*) {
         }
         continue;
       }
-      if (type == 'U' || type == 'V') {
+      if (type == 'U' || type == 'V' || type == 'u') {
         if (len == 0 || len > UIMAX) break;
         int w = pickFreeUI();
         if (!readN(uiBuf[w], len, 3000)) break;
@@ -1371,6 +1560,7 @@ void netTask(void*) {
       if (type == 'Q') {
         uint8_t m = 0;
         if (len != 1 || !readN(&m, 1, 3000)) break;
+        slept = true;
         sleepNow(m != 0);
         break;
       }
@@ -1379,7 +1569,7 @@ void netTask(void*) {
     ctrlUp = false;
     client.stop();
     mediaReset(0, 0, 0);
-    postStatus("Mat ket noi server");
+    if (!slept) postStatus("Mat ket noi server");
     vTaskDelay(pdMS_TO_TICKS(800));
   }
 }
