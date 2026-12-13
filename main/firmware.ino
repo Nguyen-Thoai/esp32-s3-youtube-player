@@ -78,6 +78,16 @@ struct Assembly {
 
 typedef bool (*CheckFn)(char*, size_t);
 
+const int NAT_H_MAX = 720, NAT_ITEMS = 64, NAT_HDR_H = 31;
+struct NItem { uint16_t x, y, w, h, scroll; };
+struct NMenu {
+  uint8_t grid, accel;
+  uint16_t animMs, count, contentH, viewH, barX, barW, barTrack, barThumb, maxScroll;
+  NItem it[NAT_ITEMS];
+};
+struct NRect { float x, y, w, h, scroll; };
+
+
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Bus_Parallel8 _bus_instance;
   lgfx::Panel_ST7789 _panel_instance;
@@ -296,6 +306,9 @@ inline void wakeAudio() {
   if (audioTaskH) xTaskNotifyGive(audioTaskH);
 }
 
+extern volatile bool nOn, progOn;
+static inline void nOnOff() { nOn = false; progOn = false; }
+
 void postStatus(const char* s) {
   bool changed = false;
   portENTER_CRITICAL(&mux);
@@ -305,6 +318,7 @@ void postStatus(const char* s) {
     statusDirty = true;
     uiReady = -1;
     videoMode = false;
+    nOnOff();
     changed = true;
   }
   portEXIT_CRITICAL(&mux);
@@ -327,11 +341,142 @@ void commitUI(int i, uint32_t len, char kind) {
   uiKind[i] = kind;
   uiReady = i;
   videoMode = false;
+  nOnOff();
   statusMsg[0] = 0;
   statusDirty = false;
   portEXIT_CRITICAL(&mux);
   wakeDisplay();
 }
+
+const int PROG_Y0 = 133, PROG_H = 28;
+const uint16_t C_BG = 0x0862, C_PANEL = 0x10C4, C_SEL = 0x2148, C_ACC = 0xFA27, C_WHITE = 0xF7DF;
+
+static inline uint16_t mix565(uint16_t a, uint16_t b, int t) {
+  int r = (a >> 11) + ((((b >> 11) - (a >> 11)) * t) >> 8);
+  int g = ((a >> 5) & 63) + (((((b >> 5) & 63) - ((a >> 5) & 63)) * t) >> 8);
+  int bl = (a & 31) + ((((b & 31) - (a & 31)) * t) >> 8);
+  return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+static inline uint16_t natTint(uint16_t p) {
+  if (p == C_BG || p == C_PANEL) return C_SEL;
+  int r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+  if (r >= 20 || g >= 40 || b >= 20) return p;
+  r += 2; g += 4; b += 4;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static int rrCover(int px, int py, int w, int h, int r) {
+  if (px < 0 || py < 0 || px >= w || py >= h) return 0;
+  float x = px + 0.5f, y = py + 0.5f;
+  float dx = x < r ? r - x : (x > w - r ? x - (w - r) : 0);
+  float dy = y < r ? r - y : (y > h - r ? y - (h - r) : 0);
+  if (dx <= 0 || dy <= 0) return 256;
+  float c = r - sqrtf(dx * dx + dy * dy) + 0.5f;
+  return c <= 0 ? 0 : (c >= 1 ? 256 : (int)(c * 256));
+}
+
+static void natCompose(uint16_t* out, const uint16_t* hdr, const uint16_t* a, const uint16_t* b,
+                       const NMenu& m, int idx, const NRect& rc) {
+  memcpy(out, hdr, (size_t)320 * NAT_HDR_H * 2);
+  int scroll = (int)(rc.scroll + 0.5f);
+  int viewEnd = NAT_HDR_H + m.viewH;
+  if (viewEnd > 170) viewEnd = 170;
+  for (int y = NAT_HDR_H; y < 170; y++) {
+    int cy = y - NAT_HDR_H + scroll;
+    uint16_t* d = out + y * 320;
+    if (y < viewEnd && cy < m.contentH) memcpy(d, a + cy * 320, 640);
+    else for (int x = 0; x < 320; x++) d[x] = C_BG;
+  }
+  const NItem& s = m.it[idx];
+  for (int cy = s.y; cy < s.y + s.h && cy < m.contentH; cy++) {
+    int y = cy - scroll + NAT_HDR_H;
+    if (y >= NAT_HDR_H && y < viewEnd) memcpy(out + y * 320 + s.x, b + cy * 320 + s.x, (size_t)s.w * 2);
+  }
+  int hx = (int)(rc.x + 0.5f), hy = (int)(rc.y - rc.scroll + 0.5f) + NAT_HDR_H;
+  int hw = (int)(rc.w + 0.5f), hh = (int)(rc.h + 0.5f);
+  int rad = m.grid ? 11 : 8;
+  for (int py = 0; py < hh; py++) {
+    int y = hy + py;
+    if (y < NAT_HDR_H || y >= viewEnd) continue;
+    bool edgeRow = py < rad || py >= hh - rad;
+    for (int px = 0; px < hw; px++) {
+      int x = hx + px;
+      if (x < 0 || x >= 320) continue;
+      bool edge = px < rad || px >= hw - rad;
+      int outer = (edge && edgeRow) ? rrCover(px, py, hw, hh, rad) : 256;
+      if (!outer) continue;
+      uint16_t base = out[y * 320 + x];
+      uint16_t c = natTint(base);
+      if (m.grid && (edgeRow || edge)) {
+        int inner = rrCover(px - 2, py - 2, hw - 4, hh - 4, rad - 2);
+        if (inner < 256) c = mix565(c, C_ACC, 256 - inner);
+      } else if (!m.grid && px < 3 && py >= 5 && py <= hh - 6) {
+        c = C_ACC;
+      }
+      out[y * 320 + x] = outer >= 256 ? c : mix565(base, c, outer);
+    }
+  }
+  if (m.barThumb && m.maxScroll) {
+    int ty = NAT_HDR_H + (m.barTrack - m.barThumb) * scroll / m.maxScroll;
+    for (int y = NAT_HDR_H; y <= NAT_HDR_H + m.barTrack && y < 170; y++)
+      for (int x = m.barX; x < m.barX + m.barW; x++) {
+        uint16_t p = mix565(out[y * 320 + x], 0xFFFF, 25);
+        if (y >= ty && y <= ty + m.barThumb) p = mix565(p, 0xFFFF, 140);
+        out[y * 320 + x] = p;
+      }
+  }
+}
+
+static NRect natItemRect(const NMenu& m, int i) {
+  const NItem& s = m.it[i];
+  return {(float)s.x, (float)s.y, (float)s.w, (float)s.h, (float)s.scroll};
+}
+
+static NRect natLerp(const NRect& a, const NRect& b, float t) {
+  float e = 1 - (1 - t) * (1 - t) * (1 - t);
+  return {a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.w + (b.w - a.w) * e,
+          a.h + (b.h - a.h) * e, a.scroll + (b.scroll - a.scroll) * e};
+}
+
+static void progDraw(uint16_t* out, const uint16_t* base, const uint16_t* atlas, int gw, int gh,
+                     const uint8_t* adv, uint32_t posMs, uint32_t durMs) {
+  memcpy(out + PROG_Y0 * 320, base, (size_t)320 * PROG_H * 2);
+  const int bx0 = 12, bx1 = 308, by = 138;
+  float f = durMs ? (float)posMs / durMs : 0;
+  if (f > 1) f = 1;
+  int px = bx0 + (int)((bx1 - bx0) * f + 0.5f);
+  if (px < bx0 + 3) px = bx0 + 3;
+  for (int y = by - 2; y <= by + 2; y++)
+    for (int x = bx0; x <= px; x++) {
+      if ((y == by - 2 || y == by + 2) && (x == bx0 || x == px)) continue;
+      out[y * 320 + x] = C_ACC;
+    }
+  for (int y = by - 5; y <= by + 5; y++)
+    for (int x = px - 5; x <= px + 5 && x < 320; x++) {
+      float dx = x - px, dy = y - by;
+      float c = 6.0f - sqrtf(dx * dx + dy * dy);
+      if (c <= 0) continue;
+      out[y * 320 + x] = c >= 1 ? C_WHITE : mix565(out[y * 320 + x], C_WHITE, (int)(c * 256));
+    }
+  uint32_t s = posMs / 1000;
+  char t[16];
+  if (s >= 3600) snprintf(t, sizeof(t), "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
+  else snprintf(t, sizeof(t), "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+  int tx = bx0;
+  for (char* p = t; *p; p++) {
+    int g = *p == ':' ? 10 : *p - '0';
+    for (int y = 0; y < gh; y++)
+      for (int x = 0; x < gw; x++) {
+        uint16_t v = atlas[y * gw * 11 + g * gw + x];
+        if (v != C_BG) out[(by + 7 + y) * 320 + tx + x] = v;
+      }
+    tx += adv[g];
+  }
+}
+
+void natKey(char c);
+uint8_t* allocBig(size_t bytes);
 
 bool rleDecode(const uint8_t* src, size_t n, uint16_t* dst, size_t npx) {
   size_t i = 0, o = 0;
@@ -369,6 +514,7 @@ void applyLayer(const uint8_t* p, size_t len) {
   if (w == 0 || h == 0 || (size_t)w * h > L.cap || !L.buf) {
     L.on = false;
   } else if (rleDecode(p + 9, len - 9, L.buf, (size_t)w * h)) {
+    for (size_t i = 0; i < (size_t)w * h; i++) L.buf[i] = __builtin_bswap16(L.buf[i]);
     L.x = x; L.y = y; L.w = w; L.h = h;
     L.on = true;
   } else {
@@ -393,12 +539,12 @@ int jpegDraw(JPEGDRAW* p) {
         if (k == 0) {
           memcpy(d, s, (size_t)(x1 - x0) * 2);
         } else {
-          for (int xx = 0; xx < x1 - x0; xx++) if (s[xx] != KEYC) d[xx] = s[xx];
+          for (int xx = 0; xx < x1 - x0; xx++) if (s[xx] != __builtin_bswap16(KEYC)) d[xx] = s[xx];
         }
       }
     }
   }
-  tft.pushImage(p->x, p->y, p->iWidth, p->iHeight, (const lgfx::rgb565_t*)p->pPixels);
+  tft.pushImage(p->x, p->y, p->iWidth, p->iHeight, (const lgfx::swap565_t*)p->pPixels);
   return 1;
 }
 
@@ -406,7 +552,7 @@ void decodeJpeg(const uint8_t* data, uint32_t len, bool lay) {
   xSemaphoreTake(layerMtx, portMAX_DELAY);
   useLayers = lay;
   if (jpeg.openRAM((uint8_t*)data, len, jpegDraw)) {
-    jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
+    jpeg.setPixelType(RGB565_BIG_ENDIAN);
     tft.startWrite();
     jpeg.decode(0, 0, 0);
     tft.endWrite();
@@ -463,7 +609,6 @@ static void vizFft() {
   }
 }
 
-// Phân tích đúng đoạn âm thanh đang ra loa (đã trừ phần còn nằm trong DMA)
 static bool vizTargets(float* out) {
   if (!audioMode || !audioStarted || paused) return false;
   portENTER_CRITICAL(&clkMux);
@@ -548,10 +693,242 @@ static void vizFrame() {
   tft.endWrite();
 }
 
+SemaphoreHandle_t nMtx = nullptr;
+uint16_t *nA = nullptr, *nB = nullptr, *nHdr = nullptr, *progBase = nullptr, *atlas = nullptr;
+uint8_t* nRx = nullptr;
+const size_t NAT_RX = 160 * 1024;
+bool natReady = false;
+NMenu nm;
+NRect nFrom, nTo;
+uint32_t nT0 = 0, nLastKey = 0, nAccAt = 0;
+uint16_t nSent = 0;
+int nIdx = 0, nStreak = 0;
+char nAccKey = 0;
+volatile bool nOn = false;
+bool nLoaded = false, nNew = true, nLocked = false, nDirty = false, nMoving = false;
+
+volatile bool progOn = false;
+uint16_t progSess = 0;
+uint32_t progStart = 0, progDur = 0;
+int atlasW = 0, atlasH = 0;
+uint8_t atlasAdv[11];
+
+bool natInit() {
+  nMtx = xSemaphoreCreateMutex();
+  nA = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
+  nB = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
+  nHdr = (uint16_t*)allocBig((size_t)320 * NAT_HDR_H * 2);
+  progBase = (uint16_t*)allocBig((size_t)320 * PROG_H * 2);
+  atlas = (uint16_t*)allocBig((size_t)8 * 11 * 16 * 2);
+  nRx = allocBig(NAT_RX);
+  return nMtx && nA && nB && nHdr && progBase && atlas && nRx;
+}
+
+static NRect natNow() {
+  float t = nm.animMs ? (millis() - nT0) / (float)nm.animMs : 1;
+  return t >= 1 ? nTo : natLerp(nFrom, nTo, t);
+}
+
+static void natGo(int i, bool snap) {
+  NRect to = natItemRect(nm, i);
+  NRect from = snap ? to : natNow();
+  if (!nm.grid) {
+    const float lim = 2.5f * 27;
+    if (from.y < to.y - lim) { from.y = to.y - lim; from.scroll = to.scroll; }
+    if (from.y > to.y + lim) { from.y = to.y + lim; from.scroll = to.scroll; }
+  }
+  nFrom = from;
+  nTo = to;
+  nT0 = millis();
+  nIdx = i;
+  nDirty = true;
+}
+
+void natKey(char c) {
+  if (!natReady) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  nSent++;
+  nLastKey = millis();
+  int d = c == 'n' ? 1 : c == 'p' ? -1 : 0;
+  if (nOn && nm.grid && (c == 'N' || c == 'P')) d = c == 'N' ? 4 : -4;
+  if (!d) {
+    nLocked = true;
+  } else if (nOn && !nLocked && nm.count) {
+    int step = 1;
+    if (nm.accel) {
+      uint32_t now = millis();
+      nStreak = (c == nAccKey && now - nAccAt < 90) ? nStreak + 1 : 0;
+      nAccKey = c;
+      nAccAt = now;
+      step = nStreak < 3 ? 1 : nStreak < 8 ? 3 : 5;
+    }
+    int n = nm.count, i = nIdx + d * step;
+    if (step == 1) i = ((i % n) + n) % n;
+    else i = i < 0 ? 0 : (i >= n ? n - 1 : i);
+    if (i != nIdx) natGo(i, false);
+  }
+  xSemaphoreGive(nMtx);
+  wakeDisplay();
+}
+
+static uint16_t be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
+
+void natContent(const uint8_t* p, size_t len) {
+  const size_t HEAD = 20;
+  if (len < HEAD) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  uint8_t grid = p[0];
+  uint16_t count = be16(p + 4), ch = be16(p + 6);
+  bool shape = !nLoaded || grid != nm.grid || count != nm.count;
+  size_t items = HEAD + (size_t)count * 10;
+  nLoaded = false;
+  if (count && count <= NAT_ITEMS && ch <= NAT_H_MAX && len >= items + 4) {
+    nm.grid = grid;
+    nm.accel = p[1];
+    nm.animMs = be16(p + 2);
+    nm.count = count;
+    nm.contentH = ch;
+    nm.viewH = be16(p + 8);
+    nm.barX = be16(p + 10);
+    nm.barW = be16(p + 12);
+    nm.barTrack = be16(p + 14);
+    nm.barThumb = be16(p + 16);
+    nm.maxScroll = be16(p + 18);
+    bool fit = nm.barX + nm.barW <= 320;
+    for (int i = 0; i < count; i++) {
+      const uint8_t* q = p + HEAD + i * 10;
+      NItem& it = nm.it[i];
+      it = {be16(q), be16(q + 2), be16(q + 4), be16(q + 6), be16(q + 8)};
+      if (it.x + it.w > 320 || it.y + it.h > ch) fit = false;
+    }
+    uint32_t la = ((uint32_t)be16(p + items) << 16) | be16(p + items + 2);
+    size_t off = items + 4;
+    if (fit && la <= len - off && rleDecode(p + off, la, nA, (size_t)320 * ch) &&
+        rleDecode(p + off + la, len - off - la, nB, (size_t)320 * ch)) {
+      for (size_t i = 0; i < (size_t)320 * ch; i++) nB[i] ^= nA[i];
+      nLoaded = true;
+    }
+  }
+  if (shape || !nLoaded) { nOn = false; nNew = true; }
+  else { nTo = natItemRect(nm, nIdx); nDirty = true; }
+  xSemaphoreGive(nMtx);
+}
+
+void natState(const uint8_t* p, size_t len) {
+  if (len < 5) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  uint16_t ack = be16(p);
+  int idx = be16(p + 2);
+  if (nLoaded && idx < nm.count && rleDecode(p + 4, len - 4, nHdr, (size_t)320 * NAT_HDR_H)) {
+    bool fresh = !nOn || nNew;
+    bool current = ack == nSent || millis() - nLastKey > 600;
+    if (current) nLocked = false;
+    else if (fresh) nLocked = true;
+    if (fresh) natGo(idx, true);
+    else if (current && idx != nIdx) natGo(idx, false);
+    nNew = false;
+    nDirty = true;
+    nOn = true;
+  }
+  bool on = nOn;
+  xSemaphoreGive(nMtx);
+  if (!on) return;
+  portENTER_CRITICAL(&mux);
+  uiReady = -1;
+  videoMode = false;
+  statusMsg[0] = 0;
+  statusDirty = false;
+  portEXIT_CRITICAL(&mux);
+  progOn = false;
+  vizOn = false;
+  wakeDisplay();
+}
+
+void natConnect() {
+  if (!natReady) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  nSent = 0;
+  nOn = false;
+  nLoaded = false;
+  nNew = true;
+  nLocked = false;
+  progOn = false;
+  xSemaphoreGive(nMtx);
+}
+
+void natAtlas(const uint8_t* p, size_t len) {
+  if (!natReady || len < 13 || p[0] > 8 || p[1] > 16) return;
+  if (!rleDecode(p + 13, len - 13, atlas, (size_t)p[0] * 11 * p[1])) return;
+  memcpy(atlasAdv, p + 2, 11);
+  atlasW = p[0];
+  atlasH = p[1];
+}
+
+static bool natFrame() {
+  if (!nOn) return false;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  bool moving = nm.animMs && millis() - nT0 < nm.animMs;
+  bool draw = nOn && (nDirty || moving || nMoving);
+  if (draw) {
+    nDirty = false;
+    nMoving = moving;
+    natCompose(fb, nHdr, nA, nB, nm, nIdx, natNow());
+  }
+  xSemaphoreGive(nMtx);
+  if (draw) {
+    tft.startWrite();
+    tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
+    tft.endWrite();
+  }
+  return moving;
+}
+
+static uint32_t progPos() {
+  uint32_t ms = progStart;
+  if (progSess == curSess) ms += (uint32_t)clockMs();
+  return ms > progDur ? progDur : ms;
+}
+
+static void progFrame(bool force) {
+  static uint32_t lastSec = 0;
+  static int lastPx = -1;
+  if (!progOn || !atlasW || !progDur) return;
+  uint32_t ms = progPos();
+  uint32_t sec = ms / 1000;
+  int px = (int)((uint64_t)ms * 296 / progDur);
+  if (!force && sec == lastSec && px == lastPx) return;
+  lastSec = sec;
+  lastPx = px;
+  progDraw(fb, progBase, atlas, atlasW, atlasH, atlasAdv, ms, progDur);
+  if (!force) {
+    tft.startWrite();
+    tft.pushImage(0, PROG_Y0, SCR_W, PROG_H, (const lgfx::rgb565_t*)(fb + PROG_Y0 * SCR_W));
+    tft.endWrite();
+  }
+}
+
 void showUI(int i) {
   char k = uiKind[i];
   vizOn = false;
-  if (k == 'U' || k == 'u') {
+  progOn = false;
+  if (k == 'p') {
+    const uint8_t* b = uiBuf[i];
+    if (uiLen[i] > 11 && rleDecode(b + 11, uiLen[i] - 11, fb, (size_t)SCR_W * SCR_H)) {
+      progSess = be16(b);
+      progStart = ((uint32_t)be16(b + 2) << 16) | be16(b + 4);
+      progDur = ((uint32_t)be16(b + 6) << 16) | be16(b + 8);
+      memcpy(progBase, fb + PROG_Y0 * SCR_W, (size_t)SCR_W * PROG_H * 2);
+      progOn = true;
+      progFrame(true);
+      if (b[10]) {
+        vizRender();
+        vizOn = true;
+      }
+      tft.startWrite();
+      tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
+      tft.endWrite();
+    }
+  } else if (k == 'U' || k == 'u') {
     if (rleDecode(uiBuf[i], uiLen[i], fb, (size_t)SCR_W * SCR_H)) {
       if (k == 'u') {
         vizRender();
@@ -645,7 +1022,10 @@ void displayTask(void*) {
       continue;
     }
 
+    if (nOn) { shown = true; vizOn = false; progOn = false; }
     if (vizOn && !videoMode) vizFrame();
+    bool sliding = !videoMode && natFrame();
+    if (!videoMode) progFrame(false);
 
     uint32_t waitMs = active ? 10 : 100;
     if (active) {
@@ -718,6 +1098,8 @@ void displayTask(void*) {
     }
     if (ramping && waitMs > 5) waitMs = 5;
     if (vizOn && waitMs > 4) waitMs = 4;
+    if (progOn && waitMs > 30) waitMs = 30;
+    if (sliding) waitMs = 1;
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitMs));
   }
 }
@@ -988,7 +1370,10 @@ void flushKeys() {
   uint8_t buf[72];
   int n = 0;
   char c;
-  while (n < 32 && xQueueReceive(keyQ, &c, 0) == pdTRUE) buf[n++] = (uint8_t)c;
+  while (n < 32 && xQueueReceive(keyQ, &c, 0) == pdTRUE) {
+    buf[n++] = (uint8_t)c;
+    natKey(c);
+  }
   uint32_t now = millis();
   if (active && now - lastRep >= 100) {
     lastRep = now;
@@ -1278,11 +1663,13 @@ bool connectStream() {
     return false;
   }
   client.setNoDelay(true);
-  client.print("GET /stream HTTP/1.0\r\nHost: ESP32S3\r\n\r\n");
+  client.print(natReady ? "GET /stream HTTP/1.0\r\nHost: ESP32S3\r\nX-Native: 1\r\n\r\n"
+                        : "GET /stream HTTP/1.0\r\nHost: ESP32S3\r\n\r\n");
   if (!skipHeaders(client)) { client.stop(); return false; }
   announced = false;
   serverAddr = (uint32_t)client.remoteIP();
   xQueueReset(keyQ);
+  natConnect();
   mediaReset(0, 0, 0);
   batNow = true;
   ctrlUp = true;
@@ -1362,7 +1749,7 @@ void sleepNow(bool deep) {
   active = false;
   audioMode = false;
   uint8_t z = 0;
-  xQueueOverwrite(brightQ, &z);   // để displayTask fade out
+  xQueueOverwrite(brightQ, &z);
   delay(700);
   client.stop();
 
@@ -1516,6 +1903,7 @@ void netTask(void*) {
         uiReady = -1;
         videoMode = true;
         redraw = true;
+        nOnOff();
         portEXIT_CRITICAL(&mux);
         wakeDisplay();
         continue;
@@ -1550,7 +1938,18 @@ void netTask(void*) {
         }
         continue;
       }
-      if (type == 'U' || type == 'V' || type == 'u') {
+      if (type == 'N' && natReady) {
+        if (len > NAT_RX || !readN(nRx, len, 3000)) break;
+        natContent(nRx, len);
+        continue;
+      }
+      if ((type == 'n' || type == 'F') && natReady) {
+        if (len > LBUF_SZ || !readN(lbuf, len, 3000)) break;
+        if (type == 'n') natState(lbuf, len);
+        else natAtlas(lbuf, len);
+        continue;
+      }
+      if (type == 'U' || type == 'V' || type == 'u' || type == 'p') {
         if (len == 0 || len > UIMAX) break;
         int w = pickFreeUI();
         if (!readN(uiBuf[w], len, 3000)) break;
@@ -1853,6 +2252,7 @@ void setup() {
     if (!layers[i].buf) ramOk = false;
   }
   if (!fb || !lbuf) ramOk = false;
+  natReady = ramOk && natInit();
 
   bootTerminal();
   portENTER_CRITICAL(&mux);
