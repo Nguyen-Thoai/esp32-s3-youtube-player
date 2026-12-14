@@ -66,6 +66,13 @@ clock = time.perf_counter
 POPEN_KW = {"creationflags": 0x4000} if sys.platform == "win32" else {}
 THUMB_VER = [0]
 BATT = [None]
+SERIAL = [False]
+
+
+def dbg(*a):
+    if SERIAL[0]:
+        print(*a)
+
 
 PORT = 8080
 BEACON_PORT = 8081
@@ -110,9 +117,6 @@ SUGGEST_N = 3
 SKIP_GAP = 0.7
 ACCEL_GAP = 0.09
 ACCEL_MIN_ITEMS = 20
-BATT_CURVE = [(3300, 0), (3600, 10), (3700, 25), (3800, 50), (3900, 65), (4000, 80), (4100, 92), (4180, 100)]
-BATT_USB_MV = 4300
-BATT_MIN_MV = 2500
 NORM_FILTER = "dynaudnorm=f=250:g=15:p=0.9:m=8:r=0.2"
 SLEEP_CHOICES = [0, 15, 30, 60, 90, 120]
 AUTO_OFF_CHOICES = [0, 10, 30, 60]
@@ -125,7 +129,7 @@ SB_CATS = ["sponsor", "selfpromo", "interaction"]
 SB_MUSIC_CATS = SB_CATS + ["music_offtopic"]
 PIN_FIXED = "1510"
 ANIM_STEP = 0.034
-ANIM_TIME = 0.18
+ANIM_TIME = 0.34
 ANIM_JPEG = True
 ANIM_Q = 85
 MUSIC_SPLIT = 98
@@ -864,19 +868,6 @@ def _fetch_thumb(vid):
         if len(THUMB_FAIL) > 300:
             THUMB_FAIL.clear()
         THUMB_FAIL[vid] = clock()
-
-
-def battery_level(mv):
-    if mv < BATT_MIN_MV:
-        return None
-    if mv >= BATT_USB_MV:
-        return "usb"
-    if mv <= BATT_CURVE[0][0]:
-        return 0
-    for (a, pa), (b, pb) in zip(BATT_CURVE, BATT_CURVE[1:]):
-        if mv <= b:
-            return round(pa + (pb - pa) * (mv - a) / (b - a))
-    return 100
 
 
 def draw_battery(cv, right, y):
@@ -2032,7 +2023,7 @@ class Store:
                   "mode": "video", "resume": {}, "related": True,
                   "norm": True, "repeat": "off", "shuffle": False, "queue": [], "dim": 1,
                   "pin_on": True, "pin": "", "token": "", "sponsor": True, "anim": True,
-                  "viz": True, "playlists": []}
+                  "viz": True, "playlists": [], "serial": False}
         self._timer = None
         self._lock = threading.Lock()
         try:
@@ -2701,6 +2692,7 @@ class App:
         self.clock_sig = None
         self.foryou = None
         NORM[0] = bool(self.store.d.get("norm", True))
+        SERIAL[0] = bool(self.store.d.get("serial", False))
         self.queue = [slim(x) for x in self.store.d.get("queue") or [] if x.get("id")]
         self.played, self.trail, self.next_pick = set(), [], None
         self.sleep_min, self.sleep_at = 0, 0.0
@@ -2855,9 +2847,9 @@ class App:
         self.dev_at = clock()
         return self.msess
 
-    def on_batt(self, mv):
+    def on_batt(self, pct):
         with self.lock:
-            lv = battery_level(mv)
+            lv = "usb" if pct == 101 else pct if 0 <= pct <= 100 else None
             self._batt_warn(lv)
             old = BATT[0]
             if isinstance(lv, int) and isinstance(old, int) and abs(lv - old) < 3 and lv not in (0, 100):
@@ -3117,6 +3109,17 @@ class App:
     def _norm_adj(self, d):
         self._cycle("norm", [True, False], d)
         NORM[0] = bool(self.store.d["norm"])
+
+    def _serial_adj(self, d):
+        on = not self.store.d.get("serial", False)
+        if not on:
+            print("[serial] Đã tắt in nhật ký")
+        self.store.d["serial"] = on
+        self.store.save()
+        SERIAL[0] = on
+        self.disp.ctrl_latest(b"D", bytes([1 if on else 0]))
+        if on:
+            print("[serial] Đã bật in nhật ký")
 
     def _pin_adj(self, d):
         s = self.store.d
@@ -4223,6 +4226,8 @@ class App:
                   adj=self._pin_adj, icon="web"),
             Entry("Tự tắt khi dùng pin", f"< {str(s.get('autooff', 30)) + 'p' if s.get('autooff', 30) else 'Tắt'} >",
                   adj=cycle("autooff", AUTO_OFF_CHOICES), icon="power"),
+            Entry("Nhật ký", "< Bật >" if s.get("serial", False) else "< Tắt >",
+                  adj=self._serial_adj, icon="gear"),
             Entry("Xóa lịch sử xem", "", self._confirm_clear, icon="clock"),
             Entry("Thông tin", "", self._about, icon="help"),
         ]
@@ -4881,11 +4886,11 @@ class App:
                 fps = pick_fps(sfps, fps)
                 if gen != self.gen:
                     return 0, ""
-                print("[play]", vid, "direct", f"từ {start:.0f}s" if start else "",
+                dbg("[play]", vid, "direct", f"từ {start:.0f}s" if start else "",
                       f"({src_h}p, {fps}fps, q{q})")
                 yt, ff = start_direct(url, hdr, start, fps, q)
             else:
-                print("[play]", vid, "pipe", f"từ {start:.0f}s" if start else "",
+                dbg("[play]", vid, "pipe", f"từ {start:.0f}s" if start else "",
                       f"({src_h}p, {fps}fps, q{q})")
                 yt, ff = start_pipe(vid, start, fps, src_h, q)
         except Exception as e:
@@ -4949,7 +4954,7 @@ class App:
                 pts = int(n * period_ms)
                 if clock() - tlog >= 1.0:
                     tlog = clock()
-                    print(f"[send] pc_qf={len(qf)} out_q={len(self.disp.q)} "
+                    dbg(f"[send] pc_qf={len(qf)} out_q={len(self.disp.q)} "
                           f"lead={pts - self.dev_ms_for(ms)}ms")
                 while gen == self.gen and (pts > self.dev_ms_for(ms) + VIDEO_LEAD_MS or
                                            pts > (clock() - vt0) * 1000 + VIDEO_LEAD_MS):
@@ -5034,7 +5039,7 @@ class App:
                 err0 = clean(str(e).replace("ERROR:", ""))
                 print("[music]", err0)
             sources = audio_sources(vid, start, MUSIC_RATE, (vid, "a"), lambda: resolve_audio(vid), first)
-        print("[play]", vid, "nhạc", f"từ {start:.0f}s" if start else "", f"({MUSIC_RATE} Hz)")
+        dbg("[play]", vid, "nhạc", f"từ {start:.0f}s" if start else "", f"({MUSIC_RATE} Hz)")
         with self.lock:
             if gen != self.gen:
                 return 0, ""
@@ -5624,6 +5629,7 @@ class Handler(BaseHTTPRequestHandler):
 
         def reader():
             buf = b""
+            bat_log = 0
             try:
                 while True:
                     data = conn.recv(256)
@@ -5631,7 +5637,7 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     buf += data
                     while buf:
-                        if buf[:1] in (b"#", b"!", b"~"):
+                        if buf[:1] in (b"#", b"~"):
                             nl = buf.find(b"\n")
                             if nl < 0:
                                 if len(buf) > 64:
@@ -5640,9 +5646,12 @@ class Handler(BaseHTTPRequestHandler):
                             tag, line, buf = buf[:1], buf[1:nl], buf[nl + 1:]
                             try:
                                 if tag == b"~":
-                                    RSSI[:] = int(line), time.time()
-                                elif tag == b"!":
-                                    app.on_batt(int(line))
+                                    rssi, pct, mv = line.split(b",")
+                                    RSSI[:] = int(rssi), time.time()
+                                    app.on_batt(int(pct))
+                                    if time.time() - bat_log >= 10:
+                                        bat_log = time.time()
+                                        dbg(f"[bat] {int(mv)} mV {int(pct)}%")
                                 else:
                                     sess, ms = line.split(b",")
                                     app.on_pos(int(sess), int(ms))
@@ -5670,6 +5679,7 @@ class Handler(BaseHTTPRequestHandler):
             disp.client += 1
             me = disp.client
             disp.q = deque()
+            disp.q.append(("C", frame_msg(b"D", bytes([1 if SERIAL[0] else 0]))))
             if disp.native:
                 disp.q.append(("C", frame_msg(b"F", digit_atlas())))
             if disp.ui and disp.ui[0] not in (b"n", b"p"):
