@@ -23,9 +23,14 @@ const uint16_t BEACON_PORT = 8081;
 const uint16_t UDP_PORT = 8082;
 const int FRAG = 1200;
 
+volatile bool serialLog = false;
+#define LOGF(...) do { if (serialLog) Serial.printf(__VA_ARGS__); } while (0)
+
 #define PIN_POWER_ON 15
 #define PIN_BAT 4
 #define BAT_DIV 2
+#define BAT_CAL 1.000f
+#define BAT_SAMPLES 64
 #define BAT_EVERY_MS 10000
 #define PIN_ENC_A 11
 #define PIN_ENC_B 12
@@ -1248,7 +1253,7 @@ void audioTask(void*) {
       portENTER_CRITICAL(&clkMux);
       aPlayEndUs = 0;
       portEXIT_CRITICAL(&clkMux);
-      Serial.printf("[audio] rate=%u\n", (unsigned)aRate);
+      LOGF("[audio] rate=%u\n", (unsigned)aRate);
     }
     if (!audioMode || paused || !active) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)); continue; }
 
@@ -1342,18 +1347,29 @@ uint32_t lastBat = 0;
 volatile bool batNow = true;
 
 uint32_t batteryMv() {
-  uint16_t s[48];
-  for (int i = 0; i < 48; i++) {
+  uint16_t s[BAT_SAMPLES];
+  for (int i = 0; i < BAT_SAMPLES; i++) {
     uint16_t v = analogReadMilliVolts(PIN_BAT);
     int j = i;
     while (j > 0 && s[j - 1] > v) { s[j] = s[j - 1]; j--; }
     s[j] = v;
-    delayMicroseconds(37);
+    delayMicroseconds(100);
   }
   uint32_t sum = 0;
-  for (int i = 12; i < 36; i++) sum += s[i];
-  return sum / 24 * BAT_DIV;
+  for (int i = BAT_SAMPLES / 4; i < BAT_SAMPLES * 3 / 4; i++) sum += s[i];
+  return (uint32_t)(sum * (BAT_DIV * BAT_CAL) / (BAT_SAMPLES / 2) + 0.5f);
 }
+int batteryPct(uint32_t mv) {
+  static const uint16_t V[] = {3300, 3600, 3700, 3800, 3900, 4000, 4100, 4180};
+  static const uint8_t  P[] = {   0,   10,   25,   50,   65,   80,   92,  100};
+  if (mv < 2500) return -1;
+  if (mv >= 4300) return 101;
+  if (mv <= V[0]) return 0;
+  for (int i = 1; i < 8; i++)
+    if (mv <= V[i]) return P[i - 1] + ((P[i] - P[i - 1]) * (mv - V[i - 1]) + (V[i] - V[i - 1]) / 2) / (V[i] - V[i - 1]);
+  return 100;
+}
+
 volatile bool ctrlUp = false;
 
 int32_t reportMs() {
@@ -1380,10 +1396,13 @@ void flushKeys() {
     n += snprintf((char*)buf + n, sizeof(buf) - n, "#%u,%d\n", (unsigned)curSess, (int)reportMs());
   }
 
-  static uint32_t lastRead = 0, sentMv = 0, hist[11];
+  static uint32_t lastRead = 0, hist[11];
+  static int batPct = -1;
+  static uint32_t batMv = 0;
   static int cnt = 0, pos = 0;
   if (ctrlUp && (batNow || now - lastRead >= 500)) {
     lastRead = now;
+    if (batNow) cnt = pos = 0;
     hist[pos] = batteryMv();
     pos = (pos + 1) % 11;
     if (cnt < 11) cnt++;
@@ -1394,18 +1413,19 @@ void flushKeys() {
       t[j] = hist[i];
     }
     uint32_t mv = t[cnt / 2];
-    if (batNow || abs((int)mv - (int)sentMv) >= 20 || now - lastBat >= BAT_EVERY_MS) {
+    batPct = batteryPct(mv);
+    batMv = mv;
+    if (batNow || now - lastBat >= BAT_EVERY_MS) {
       batNow = false;
       lastBat = now;
-      sentMv = mv;
-      n += snprintf((char*)buf + n, sizeof(buf) - n, "!%u\n", (unsigned)mv);
+      LOGF("[bat] %u mV %d%%\n", (unsigned)mv, batPct);
     }
   }
 
   static uint32_t lastRssi = 0;
   if (ctrlUp && now - lastRssi >= 2000) {
     lastRssi = now;
-    n += snprintf((char*)buf + n, sizeof(buf) - n, "~%d\n", (int)WiFi.RSSI());
+    n += snprintf((char*)buf + n, sizeof(buf) - n, "~%d,%d,%u\n", (int)WiFi.RSSI(), batPct, (unsigned)batMv);
   }
   if (n && client.connected()) client.write(buf, n);
 }
@@ -1956,6 +1976,16 @@ void netTask(void*) {
         commitUI(w, len, type);
         continue;
       }
+      if (type == 'D') {
+        uint8_t v;
+        if (len != 1 || !readN(&v, 1, 3000)) break;
+        bool on = v != 0;
+        if (on != serialLog) {
+          Serial.printf("[serial] in log %s\n", on ? "BAT" : "TAT");
+          serialLog = on;
+        }
+        continue;
+      }
       if (type == 'Q') {
         uint8_t m = 0;
         if (len != 1 || !readN(&m, 1, 3000)) break;
@@ -2179,14 +2209,14 @@ void statsTask(void*) {
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(1000));
     uint32_t rx = stRx;
-    Serial.printf("[net] rx=%uKB/s rssi=%ddBm\n", (unsigned)((rx - lastRx) / 1024), WiFi.RSSI());
+    LOGF("[net] rx=%uKB/s rssi=%ddBm\n", (unsigned)((rx - lastRx) / 1024), WiFi.RSSI());
     lastRx = rx;
     if (!active) continue;
     uint32_t shown = stShown, dec = stDecUs, drop = stDropped, lost = stFrameLost, gap = stAudioGap, rxd = stRxDrop;
     uint32_t dn = shown - lastShown;
     size_t ab = abuf ? xStreamBufferBytesAvailable(abuf) : 0;
     int aheadMs = (int)((aPlayEndUs - esp_timer_get_time()) / 1000);
-    Serial.printf("[stat] fps=%u dec=%.1fms(ema %ums) q=%d/%d abuf=%.1fs amode=%d astart=%d dma=%dms und=%u aOvf=%u drop=%u(+%u) lostF=%u(+%u) aGap=%u(+%u) ringDrop=%u(+%u) clk=%d\n",
+    LOGF("[stat] fps=%u dec=%.1fms(ema %ums) q=%d/%d abuf=%.1fs amode=%d astart=%d dma=%dms und=%u aOvf=%u drop=%u(+%u) lostF=%u(+%u) aGap=%u(+%u) ringDrop=%u(+%u) clk=%d\n",
                   (unsigned)dn,
                   dn ? (dec - lastDec) / 1000.0f / dn : 0.0f,
                   (unsigned)(decEmaUs / 1000),
@@ -2200,7 +2230,7 @@ void statsTask(void*) {
                   (unsigned)rxd, (unsigned)(rxd - lastRxDrop),
                   (int)clockMs());
     lastShown = shown; lastDec = dec; lastDrop = drop; lastLost = lost; lastGap = gap; lastRxDrop = rxd;
-    Serial.printf("[stack] disp=%u audio=%u keys=%u net=%u udp=%u\n",
+    LOGF("[stack] disp=%u audio=%u keys=%u net=%u udp=%u\n",
                   (unsigned)uxTaskGetStackHighWaterMark(dispTask),
                   (unsigned)(audioTaskH ? uxTaskGetStackHighWaterMark(audioTaskH) : 0),
                   (unsigned)uxTaskGetStackHighWaterMark(keysTaskH),
@@ -2213,6 +2243,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
+  analogSetAttenuation(ADC_11db);
   pinMode(PIN_ENC_A, INPUT_PULLUP);
   pinMode(PIN_ENC_B, INPUT_PULLUP);
   pinMode(PIN_ENC_SW, INPUT_PULLUP);
