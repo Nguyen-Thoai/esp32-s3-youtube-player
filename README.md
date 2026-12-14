@@ -426,7 +426,7 @@ Server folder
 
 <a id="vietnamese"></a>
 
-# ESP32-S3 1.9" Song Song 8-Bit — Nguyễn Thoại
+# ESP32-S3 1.9" Song Song 8-Bit — Nguyên Thoại
 
 🌐 [English](#english) · **Tiếng Việt**
 
