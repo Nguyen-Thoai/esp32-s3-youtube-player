@@ -3,6 +3,8 @@
 #define LGFX_USE_V1
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <WiFiClientSecure.h>
+#include "esp_random.h"
 #include <AsyncUDP.h>
 #include <Preferences.h>
 #include <WiFiManager.h>
@@ -18,6 +20,8 @@
 #include "driver/rtc_io.h"
 
 const char* AP_NAME = "ESP32_S3";
+const char* AUTH_KEY = "342e6dc687efbf0522bd52a294510294c9f1035cdda5a699c0f92118acaa0354";
+#define TLS_VERIFY 1
 const uint16_t SERVER_PORT_DEFAULT = 8080;
 const uint16_t BEACON_PORT = 8081;
 const uint16_t UDP_PORT = 8082;
@@ -147,8 +151,80 @@ public:
   }
 };
 
+class Link {
+public:
+  WiFiClient plain;
+  WiFiClientSecure tls;
+  WiFiClient* c = &plain;
+  bool ws = false, drop = false;
+  uint8_t hb[10];
+  int hbn = 0;
+  uint32_t remain = 0;
+
+  void stop() {
+    plain.stop();
+    tls.stop();
+    c = &plain; ws = false; drop = false; hbn = 0; remain = 0;
+  }
+  bool connected() { return c->connected(); }
+  int fd() { return c == &plain ? plain.fd() : -1; }
+
+  int available() {
+    if (!ws) return c->available();
+    for (;;) {
+      if (remain) {
+        int a = c->available();
+        if (a <= 0) return 0;
+        if (!drop) return a < (int)remain ? a : (int)remain;
+        while (a-- > 0 && remain) { c->read(); remain--; }
+        continue;
+      }
+      while (hbn < 2) { if (!c->available()) return 0; hb[hbn++] = c->read(); }
+      int ext = (hb[1] & 0x7F) == 126 ? 2 : (hb[1] & 0x7F) == 127 ? 8 : 0;
+      if (hb[1] & 0x80) { c->stop(); return 0; }
+      while (hbn < 2 + ext) { if (!c->available()) return 0; hb[hbn++] = c->read(); }
+      uint32_t len = hb[1] & 0x7F;
+      if (ext == 2) len = ((uint32_t)hb[2] << 8) | hb[3];
+      else if (ext == 8) len = ((uint32_t)hb[6] << 24) | ((uint32_t)hb[7] << 16) | ((uint32_t)hb[8] << 8) | hb[9];
+      uint8_t op = hb[0] & 0x0F;
+      hbn = 0;
+      if (op == 8) { c->stop(); return 0; }
+      drop = op > 2;
+      remain = len;
+    }
+  }
+
+  int read(uint8_t* dst, size_t n) {
+    if (!ws) return c->read(dst, n);
+    int a = available();
+    if (a <= 0) return 0;
+    if ((size_t)a > n) a = (int)n;
+    int r = c->read(dst, a);
+    if (r > 0) remain -= r;
+    return r;
+  }
+
+  size_t write(const uint8_t* b, size_t n) {
+    if (!ws) return c->write(b, n);
+    size_t done = 0;
+    while (done < n) {
+      size_t k = n - done > 120 ? 120 : n - done;
+      uint8_t f[6 + 120];
+      uint32_t m = esp_random();
+      const uint8_t* mk = (const uint8_t*)&m;
+      f[0] = 0x82;
+      f[1] = 0x80 | (uint8_t)k;
+      memcpy(f + 2, mk, 4);
+      for (size_t i = 0; i < k; i++) f[6 + i] = b[done + i] ^ mk[i & 3];
+      c->write(f, 6 + k);
+      done += k;
+    }
+    return n;
+  }
+};
+
 LGFX tft;
-WiFiClient client;
+Link client;
 WiFiUDP udp;
 AsyncUDP aud;
 JPEGDEC jpeg;
@@ -172,6 +248,7 @@ RingbufHandle_t rxRb = nullptr;
 StaticRingbuffer_t rxRbStruct;
 volatile uint32_t stRxDrop = 0;
 volatile uint32_t serverAddr = 0;
+volatile bool wsMode = false;
 
 StreamBufferHandle_t abuf = nullptr;
 StaticStreamBuffer_t abufStruct;
@@ -1468,6 +1545,27 @@ bool skipN(size_t n) {
   return true;
 }
 
+bool recvVideoTcp(uint32_t len) {
+  uint8_t h[6];
+  if (len < 7 || len > JMAX + 6 || !readN(h, 6, 3000)) return false;
+  uint16_t s = ((uint16_t)h[0] << 8) | h[1];
+  uint32_t pts = ((uint32_t)h[2] << 24) | ((uint32_t)h[3] << 16) | ((uint32_t)h[4] << 8) | h[5];
+  uint32_t total = len - 6, off;
+  if (s != curSess || !active || !vAlloc(total, off)) return skipN(total);
+  if (!readN(vr + off, total, 3000)) return false;
+  if (!vCommit(off, total, pts, s)) return true;
+  lastPts = pts;
+  if (!audioMode && !swStarted) {
+    portENTER_CRITICAL(&clkMux);
+    swStarted = true;
+    swBase = 0;
+    swT0 = esp_timer_get_time();
+    portEXIT_CRITICAL(&clkMux);
+  }
+  wakeDisplay();
+  return true;
+}
+
 bool skipHeaders(WiFiClient& c) {
   int state = 0;
   uint32_t t = millis();
@@ -1488,8 +1586,8 @@ bool skipHeaders(WiFiClient& c) {
 }
 
 WiFiManager wm;
-WiFiManagerParameter pIp("sip", "IP server", "", 15,
-                         "placeholder=\"vd 192.168.15.10\" inputmode=\"decimal\"");
+WiFiManagerParameter pIp("sip", "IP hoac ten mien server", "", 60,
+                         "placeholder=\"LAN: 192.168.1.5   Cloudflare: wss://abc.trycloudflare.com\"");
 
 void loadConfig() {
   prefs.begin("tdisp", true);
@@ -1525,8 +1623,9 @@ void applyServerParam() {
     if (serverManual) { serverManual = false; saveServerCfg(); }
     return;
   }
-  IPAddress tmp;
-  if (!tmp.fromString(v)) return;
+  bool wss = v.startsWith("wss://");
+  if (v.indexOf(' ') >= 0) return;
+  if (!wss && (v.indexOf('/') >= 0 || v.indexOf(':') >= 0)) return;
   if (!serverManual || v != serverIp) {
     serverIp = v;
     serverManual = true;
@@ -1543,7 +1642,7 @@ void apCallback(WiFiManager*) {
 }
 
 void portalPrepare() {
-  pIp.setValue(serverManual ? serverIp.c_str() : "", 15);
+  pIp.setValue(serverManual ? serverIp.c_str() : "", 60);
 }
 
 bool bootHold() {
@@ -1668,26 +1767,106 @@ void mediaReset(uint16_t sess, uint8_t flags, uint32_t rate) {
   wakeDisplay();
 }
 
+extern const uint8_t rootca_crt_bundle_start[] asm("_binary_x509_crt_bundle_start") __attribute__((weak));
+extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end") __attribute__((weak));
+const char* wsFail = "Khong noi duoc\nCloudflare";
+
+bool timeSynced() {
+  static bool started = false;
+  if (time(nullptr) > 1700000000) return true;
+  if (!started) {
+    started = true;
+    configTime(0, 0, "pool.ntp.org", "time.cloudflare.com", "time.google.com");
+  }
+  for (int i = 0; i < 150 && time(nullptr) <= 1700000000; i++) delay(100);
+  return time(nullptr) > 1700000000;
+}
+
+bool wsOpen() {
+  wsFail = "Khong noi duoc\nCloudflare";
+  String host = serverIp.substring(6);
+  host.trim();
+  while (host.endsWith("/")) host.remove(host.length() - 1);
+  if (!host.length()) return false;
+  client.stop();
+  client.c = &client.tls;
+#if TLS_VERIFY
+  if (!rootca_crt_bundle_start || !rootca_crt_bundle_end) {
+    wsFail = "Thieu goi\nchung chi TLS";
+    return false;
+  }
+  if (!timeSynced()) {
+    wsFail = "Chua lay duoc gio\n(NTP bi chan?)";
+    return false;
+  }
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  client.tls.setCACertBundle(rootca_crt_bundle_start, rootca_crt_bundle_end - rootca_crt_bundle_start);
+#else
+  client.tls.setCACertBundle(rootca_crt_bundle_start);
+#endif
+#else
+  client.tls.setInsecure();
+#endif
+  if (!client.tls.connect(host.c_str(), 443, 8000)) return false;
+  client.tls.printf("GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                    "X-Key: %s\r\n%s\r\n",
+                    host.c_str(), AUTH_KEY, natReady ? "X-Native: 1\r\n" : "");
+  char first[40];
+  int fl = 0, state = 0;
+  bool firstDone = false;
+  uint32_t t = millis();
+  while (millis() - t < 8000 && state != 4) {
+    if (client.tls.available()) {
+      char ch = client.tls.read();
+      t = millis();
+      if (!firstDone) { if (ch == '\n') firstDone = true; else if (fl < 39) first[fl++] = ch; }
+      if (ch == '\r') state = (state == 2) ? 3 : 1;
+      else if (ch == '\n') state = (state == 1 || state == 3) ? state + 1 : 0;
+      else state = 0;
+    } else {
+      if (!client.tls.connected()) return false;
+      delay(1);
+    }
+  }
+  first[fl] = 0;
+  if (state != 4 || !strstr(first, " 101")) return false;
+  client.ws = true;
+  client.hbn = 0;
+  client.remain = 0;
+  client.drop = false;
+  return true;
+}
+
 bool connectStream() {
   ctrlUp = false;
   if (!announced) { postStatus("Ket noi server..."); announced = true; }
   client.stop();
   bool ok = false;
-  if (serverIp.length()) ok = client.connect(serverIp.c_str(), serverPort, 2000);
-  if (!ok && !serverManual) {
-    postStatus("Tim server...");
-    if (discoverServer(4000)) ok = client.connect(serverIp.c_str(), serverPort, 3000);
+  wsMode = serverManual && serverIp.startsWith("wss://");
+  if (wsMode) {
+    if (!wsOpen()) {
+      client.stop();
+      postStatus(wsFail);
+      return false;
+    }
+  } else {
+    if (serverIp.length()) ok = client.plain.connect(serverIp.c_str(), serverPort, 2000);
+    if (!ok && !serverManual) {
+      postStatus("Tim server...");
+      if (discoverServer(4000)) ok = client.plain.connect(serverIp.c_str(), serverPort, 3000);
+    }
+    if (!ok) {
+      postStatus(serverManual ? "Khong thay server\n(IP nhap tay)" : "Khong thay server");
+      return false;
+    }
+    client.plain.setNoDelay(true);
+    client.plain.printf("GET /stream HTTP/1.0\r\nHost: ESP32S3\r\nX-Key: %s\r\n%s\r\n",
+                        AUTH_KEY, natReady ? "X-Native: 1\r\n" : "");
+    if (!skipHeaders(client.plain)) { client.stop(); return false; }
   }
-  if (!ok) {
-    postStatus(serverManual ? "Khong thay server\n(IP nhap tay)" : "Khong thay server");
-    return false;
-  }
-  client.setNoDelay(true);
-  client.print(natReady ? "GET /stream HTTP/1.0\r\nHost: ESP32S3\r\nX-Native: 1\r\n\r\n"
-                        : "GET /stream HTTP/1.0\r\nHost: ESP32S3\r\n\r\n");
-  if (!skipHeaders(client)) { client.stop(); return false; }
   announced = false;
-  serverAddr = (uint32_t)client.remoteIP();
+  serverAddr = wsMode ? 0 : (uint32_t)client.plain.remoteIP();
   xQueueReset(keyQ);
   natConnect();
   mediaReset(0, 0, 0);
@@ -1747,9 +1926,11 @@ void udpTask(void*) {
     }
 
     uint32_t now = millis();
-    if (ctrlUp && now - lastHello > 1000) {
+    if (ctrlUp && !wsMode && now - lastHello > 1000) {
       lastHello = now;
-      aud.writeTo((const uint8_t*)"?", 1, IPAddress((uint32_t)serverAddr), UDP_PORT);
+      char hello[64];
+      int hl = snprintf(hello, sizeof(hello), "?%s", AUTH_KEY);
+      aud.writeTo((const uint8_t*)hello, hl, IPAddress((uint32_t)serverAddr), UDP_PORT);
     }
 
     size_t n = 0;
@@ -1846,6 +2027,11 @@ void netTask(void*) {
         uint32_t off = ((uint32_t)atmp[2] << 24) | ((uint32_t)atmp[3] << 16) |
                        ((uint32_t)atmp[4] << 8) | atmp[5];
         audioIn(s, off, atmp + 6, (size_t)(len - 6) & ~(size_t)1);
+        continue;
+      }
+
+      if (type == 'T') {
+        if (!recvVideoTcp(len)) break;
         continue;
       }
 
@@ -2170,6 +2356,11 @@ static bool chkWifi(char* d, size_t n) {
   return WiFi.status() == WL_CONNECTED;
 }
 static bool chkServer(char* d, size_t n) {
+  if (serverManual && serverIp.startsWith("wss://")) {
+    snprintf(d, n, " Cloudflare");
+    announced = true;
+    return true;
+  }
   WiFiClient c;
   bool ok = false;
   if (serverIp.length()) ok = c.connect(serverIp.c_str(), serverPort, 1500);
@@ -2301,7 +2492,7 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_A), encISR, CHANGE);
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_B), encISR, CHANGE);
 
-  xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 3, &netTaskH, 0);
+  xTaskCreatePinnedToCore(netTask, "net", 20480, nullptr, 3, &netTaskH, 0);
   xTaskCreatePinnedToCore(udpTask, "udp", 4096, nullptr, 4, &udpTaskH, 0);
   xTaskCreatePinnedToCore(statsTask, "stats", 4096, nullptr, 1, nullptr, 1);
 }
