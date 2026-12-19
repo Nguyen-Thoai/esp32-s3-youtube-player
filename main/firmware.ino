@@ -1669,6 +1669,7 @@ void wifiBringUp() {
   wm.setClass("invert");
   wm.setAPCallback(apCallback);
   wm.addParameter(&pIp);
+  wm.setSaveParamsCallback(applyServerParam);
   portalPrepare();
 
   bool ok;
