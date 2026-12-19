@@ -362,7 +362,8 @@ A dropped stream is retried up to 3 times.
 | | Hiệu ứng (menu animation) | **On**, Off |
 | | Hiệu ứng nhạc (visualizer) | **On**, Off |
 | | Đổi ảnh (photo interval) | Off, 5 s, **10 s**, 30 s, 1 min, 5 min |
-| System | Địa điểm thời tiết (city) | 34 provinces / cities |
+| System | Kết nối (connection) | Shows **LAN** or **Internet** (Cloudflare Tunnel); read-only |
+| | Địa điểm thời tiết (city) | 34 provinces / cities |
 | | Mã PIN web (web PIN) | **Random**, Fixed (`1510` or the one you set), Off |
 | | Tự tắt khi dùng pin (battery auto-off) | Off, 10, **30**, 60 min |
 | | Nhật ký (debug log) | On, **Off** |
@@ -826,7 +827,8 @@ Luồng bị ngắt sẽ được nối lại tối đa 3 lần.
 | | Hiệu ứng | **Bật**, Tắt |
 | | Hiệu ứng nhạc | **Bật**, Tắt |
 | | Đổi ảnh | Tắt, 5s, **10s**, 30s, 1 phút, 5 phút |
-| Hệ thống | Địa điểm thời tiết | 34 tỉnh / thành |
+| Hệ thống | Kết nối | Hiện **LAN** hoặc **Internet** (Cloudflare Tunnel); chỉ xem |
+| | Địa điểm thời tiết | 34 tỉnh / thành |
 | | Mã PIN web | **Ngẫu nhiên**, Cố định (`1510` hoặc PIN bạn đặt), Tắt |
 | | Tự tắt khi dùng pin | Tắt, 10, **30**, 60 phút |
 | | Nhật ký | Bật, **Tắt** |
