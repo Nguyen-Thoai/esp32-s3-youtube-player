@@ -47,24 +47,30 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 **Playback**
 - Watch YouTube at 320×170: search, or paste a video or playlist link (up to 100 items).
 - **Music mode**: audio only at 44.1 kHz, album art and a 32-bar spectrum visualizer computed on the board. Music can keep playing while you browse.
-- **Live radio** (VOV stations by default, editable in `RADIO_data.json`).
-- Queue, favorites, history, saved playlists (up to 30), "For you" recommendations, channel pages.
+- **Live radio** (VOV stations by default, editable in `RADIO_data.json`). Dropped streams reconnect automatically.
+- Queue (kept after restart), favorites, history, saved playlists (up to 30), "For you" recommendations, channel pages.
 - Resume where you stopped (videos of 5 minutes or longer).
-- Repeat, shuffle, sleep timer, loudness normalization, autoplay of related videos.
+- Repeat, shuffle, sleep timer, loudness normalization, autoplay of related videos. The next item is prepared shortly before the current one ends.
 - Automatic skipping of sponsor, self-promo and interaction-reminder segments (SponsorBlock); music mode also skips non-music sections.
 
 **Device**
 - Idle **clock screen** with 7 pages: clock with lunar calendar, 6-day weather, month calendar, PC stats, news reader, gold and FX rates, photo frame.
+- Status bar with time, WiFi signal and battery (a bolt icon when on USB power).
 - Web control page for phone or PC, protected by a PIN, with QR code login.
-- Auto dimming, screen off, power off, auto power-off on battery, battery indicator and low-battery warnings (15% and 5%).
+- Optional **remote use over the internet** through a Cloudflare Tunnel (section 11).
+- Home and Settings menus scroll smoothly on the board itself.
+- Auto dimming, screen off, power off, auto power-off on battery, low-battery warnings (15% and 5%).
+- Optional debug log (serial monitor and server console).
 
 ## 🔧 How It Works
 
 - The server uses `yt-dlp` to get stream URLs and `ffmpeg` to convert them to MJPEG 320×170 (source up to 480p, up to 24 fps). If the direct link fails, it falls back to piping through `yt-dlp`.
-- **Video** travels over UDP: each JPEG frame is split into 1200-byte packets. The board reassembles them and decodes them in software (JPEGDEC).
-- **Audio** (PCM, 16 kHz for video, 44.1 kHz for music and radio), UI and control messages travel over TCP. The board has a 1.5 MB audio buffer and a 4 MB video buffer.
+- **On the local network**, video travels over UDP: each JPEG frame is split into 1200-byte packets. The board reassembles them and decodes them in software (JPEGDEC). Audio (PCM, 16 kHz for video, 44.1 kHz for music and radio), UI and control messages travel over TCP.
+- **Through a Cloudflare Tunnel** (`wss://` address), everything (video, audio, UI, control) travels over one WebSocket on TCP.
+- The board has a 1.5 MB audio buffer and a 4 MB video buffer.
 - **A/V sync**: the board tracks the audio position actually leaving the I2S DMA and shows the frame whose timestamp matches it.
-- **UI** is rendered on the server. Screens are sent as lossless 16-bit RLE (JPEG if too large); menu animation frames are JPEG. The HUD and pop-up notes are layers the board composites over the video.
+- **UI** is rendered on the server. Screens are sent as lossless 16-bit RLE (JPEG if too large). For the Home and Settings menus, the server sends the whole list once and the board scrolls it by itself; other menus use JPEG animation frames from the server. The HUD and pop-up notes are layers the board composites over the video. In music mode the board draws the time counter and progress bar itself.
+- **Security key**: the board proves itself to the server with `AUTH_KEY`, a value that must be identical in `server.py` and in the `.ino` (section 4).
 - The board sends key presses, playback position, battery voltage and WiFi signal strength back to the server.
 
 ## 1. Prerequisites
@@ -80,7 +86,7 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 
 **Software:** Python 3.10 or newer, ffmpeg, deno, Arduino IDE. Windows 10/11 is the tested platform; macOS and Linux should also work.
 
-**Network:** the PC and the board must be on the **same local network**, and the board needs **2.4 GHz** WiFi. The PC needs internet access.
+**Network:** the PC and the board must be on the **same local network**, and the board needs **2.4 GHz** WiFi. The PC needs internet access. (Not on the same network? See section 11.)
 
 ## 2. Wiring
 
@@ -140,6 +146,8 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Running the Server
 
+**Security key:** near the top of `server.py` there is a line `AUTH_KEY = "..."`, and the `.ino` has the same line. The two values **must match**, otherwise the board cannot connect. **The code already contains a valid `AUTH_KEY`; changing it is not recommended.**
+
 Put `server.py` in a folder (e.g. `C:\Main`), open a command window there and run:
 
 ```
@@ -175,6 +183,8 @@ Keep the window open while using the device.
 3. **Boards Manager:** install **esp32** by Espressif, version **3.x** (2.x will not compile).
 4. **Library Manager:** install **LovyanGFX**, **JPEGDEC** (Larry Bank) and **WiFiManager** (tzapu).
 
+**Before uploading:** leave `AUTH_KEY` at the top of the `.ino` as it is (it already matches `server.py`).
+
 **Tools menu**
 
 | Setting | Value |
@@ -195,7 +205,7 @@ Keep the window open while using the device.
 2. On your phone, connect to the **`ESP32_S3`** network (no password).
 3. The setup page opens by itself, or go to `192.168.4.1`.
 4. Choose **Configure WiFi**, pick your 2.4 GHz network and enter the password.
-5. Leave **IP server** empty for auto-discovery. Fill it in only if discovery fails; a manual IP turns discovery off.
+5. Leave **IP server** empty for auto-discovery. Fill it in only if discovery fails or you use a tunnel. Accepted values: an IP or host name **without a port** (e.g. `192.168.1.5`), or a `wss://` address for Cloudflare (section 11). A manual entry turns discovery off.
 6. Click **Save**. The board connects.
 
 **To set up again:** hold the encoder while powering on or resetting, and keep holding about 1.5 seconds. The setup page also opens after WiFi has been lost for more than 60 seconds.
@@ -219,7 +229,7 @@ Each power-on runs a self-test:
 | `[FAIL] Audio` | I2S or audio buffer could not start. Video still plays, without sound |
 | `[FAIL] Memory` | Usually a wrong PSRAM setting. **The board stops here** |
 
-`Audio OK` does not prove the amplifier is wired correctly: the board cannot detect it.
+`Audio OK` does not prove the amplifier is wired correctly: the board cannot detect it. With a `wss://` address the Server line just shows `Cloudflare`; the real connection is made afterwards.
 
 If `deno`, `yt-dlp-ejs`, `psutil`, `qrcode` or `cookies.txt` is missing, a **"Thiếu file hỗ trợ"** (missing support files) screen appears. Press any button to continue. `cookies.txt` is only needed if YouTube asks you to sign in (section 10).
 
@@ -241,7 +251,7 @@ If `deno`, `yt-dlp-ejs`, `psutil`, `qrcode` or `cookies.txt` is missing, a **"Th
 | BACK | Go back |
 | HOME / very long press | Home screen |
 
-Video options: play now, add to queue (or move / remove if already queued), favorite, view channel.
+Video options: play now, add to queue (or move / remove / clear if already queued), favorite, view channel.
 
 **Playing video, music or radio**
 
@@ -256,7 +266,7 @@ Video options: play now, add to queue (or move / remove if already queued), favo
 
 While loading, click or BACK cancels. When the screen is **off** (standby), the first press only wakes it.
 
-**Now playing menu:** continue, current list, save playlist, browse while playing (music), volume, switch Video ↔ Music, previous, restart, repeat, shuffle, sleep timer, next, favorite, channel videos, stop, home. Radio has a shorter menu.
+**Now playing menu:** continue, current list, save playlist, browse while playing (music), volume, switch Video ↔ Music, previous, restart, repeat, shuffle, sleep timer, next, favorite, channel videos, stop, home. Radio has a shorter menu (continue, other station while playing, volume, next / previous station, sleep timer, stop, home).
 
 ### 8.2. On-screen keyboard (Tìm kiếm)
 
@@ -269,7 +279,7 @@ While loading, click or BACK cancels. When the screen is **off** (standby), the 
 | BACK | Delete one character (closes the keyboard when empty) |
 | HOME | Space |
 
-Three suggestions appear above the keys: recent searches, then live YouTube suggestions. The keyboard has no Vietnamese accents; type without them (e.g. `nhac tre`). **Chủ đề** offers 10 preset topics.
+Three suggestions appear above the keys: recent searches, then live YouTube suggestions. The keyboard has no Vietnamese accents; type without them (e.g. `nhac tre`). Leaving the keyboard keeps what you typed for next time. **Chủ đề** offers 10 preset topics.
 
 ### 8.3. Phone / PC control (recommended)
 
@@ -277,9 +287,9 @@ Three suggestions appear above the keys: recent searches, then live YouTube sugg
 2. On the board open **Web**, then scan the QR code, or open the address and enter the 4-digit PIN.
 3. Type a keyword or paste a video / playlist link.
 
-The page has tabs **Kết quả** (results), **Hàng đợi** (queue), **Playlist**, **Radio**, **Yêu thích** (favorites), **Đã xem** (history) and **Ảnh** (photos). It also offers pause, ±30 s, previous / next, stop, favorite, volume, brightness, Video / Music mode, sleep timer and **Đổi PIN** (change PIN). On a PC, `Alt+↑` / `Alt+↓` change volume by 5.
+The page has tabs **Kết quả** (results), **Hàng đợi** (queue, with move up / down, remove and clear), **Playlist** (save the current list, play, delete), **Radio**, **Yêu thích** (favorites), **Đã xem** (history, with clear) and **Ảnh** (photos). Below there is a Now Playing bar with a draggable progress bar (tap to seek), pause, ±30 s, previous / next, stop, favorite, volume, brightness, Video / Music mode, sleep timer, battery level and **Đổi PIN** (change PIN). It warns you when the device is off or offline, and when support files are missing. On a PC, `Alt+↑` / `Alt+↓` change volume by 5.
 
-**Security:** the page uses plain HTTP and is meant for your home network only. Do **not** forward port 8080 to the internet. Five wrong PINs lock that device for 5 minutes. Changing the PIN signs out all browsers. PIN login is unavailable while the screen is off.
+**Security:** the page uses plain HTTP and is meant for your home network. Do **not** forward port 8080 to the internet; use a Cloudflare Tunnel instead if you need remote access (section 11). Five wrong PINs lock that device for 5 minutes. Changing the PIN signs out all browsers. PIN login is unavailable while the screen is off. Do not set **Mã PIN web** to Off unless you trust everyone on your network: with PIN off, the page needs no login.
 
 ### 8.4. Home screen
 
@@ -304,23 +314,23 @@ The page has tabs **Kết quả** (results), **Hàng đợi** (queue), **Playlis
 
 ### 8.5. Clock screen
 
-It opens after 5 minutes without activity (paused playback is stopped and can be resumed with **Xem tiếp**). Rotate to change page. Click or BACK leaves; HOME goes home.
+It opens after 5 minutes without activity (paused playback is stopped and can be resumed with **Xem tiếp**). Rotate to change page. Click or BACK leaves; HOME goes home. The first page dims the screen to save power and the panel.
 
 | Page | Content |
 |---|---|
 | 1 | Time, solar and lunar date, holidays, current weather (dimmed) |
 | 2 | 6-day forecast |
-| 3 | Month calendar (hold + rotate: change month) |
-| 4 | PC stats: CPU, RAM, disk, network (needs `psutil`) |
+| 3 | Month calendar with lunar days (hold + rotate: change month) |
+| 4 | PC stats: CPU, RAM, disk, network speed and a CPU graph (needs `psutil`) |
 | 5 | News (hold + rotate: next set; changes every 10 s) |
-| 6 | SJC gold and Vietcombank rates (USD, EUR, JPY, CNY) |
+| 6 | SJC gold (bars and rings, with price change arrow) and Vietcombank rates (USD, EUR, JPY, CNY) |
 | 7 | Photo frame (hold + rotate: next photo) |
 
 **Reading news (page 5):** click to enter selection, rotate to choose, click to read, rotate to scroll, click to go back. Hold + rotate left or BACK goes back one level.
 
 The default city is **TP. Hồ Chí Minh**. Change it in **Cài đặt → Địa điểm thời tiết**.
 
-**Photos:** on the web **Ảnh** tab, choose a picture, drag and zoom it, then **Lưu vào khung ảnh**. Up to 100 photos, stored in `Picture_data/`.
+**Photos:** on the web **Ảnh** tab, choose a picture, drag and zoom it in the preview (which matches the device screen), then **Lưu vào khung ảnh**. **Vừa khung** fits the whole picture, **Lấp đầy** fills the screen. Up to 100 photos, stored in `Picture_data/`; delete them from the same tab.
 
 **Radio stations** are stored in `RADIO_data.json`:
 
@@ -355,10 +365,13 @@ A dropped stream is retried up to 3 times.
 | System | Địa điểm thời tiết (city) | 34 provinces / cities |
 | | Mã PIN web (web PIN) | **Random**, Fixed (`1510` or the one you set), Off |
 | | Tự tắt khi dùng pin (battery auto-off) | Off, 10, **30**, 60 min |
+| | Nhật ký (debug log) | On, **Off** |
 | | Xóa lịch sử xem | Clear history |
 | | Thông tin | Address and configuration |
 
 Battery auto-off works on the clock screen only, and not on the PC stats or photo pages or while reading news. Mode and quality set here apply from the next video; switching from the Now playing menu or the web is immediate.
+
+**Debug log:** when on, the board prints status to the serial monitor (115200 baud) and the server prints playback details to its console. Leave it off in normal use.
 
 ## 9. Troubleshooting
 
@@ -366,7 +379,11 @@ Battery auto-off works on the clock screen only, and not on the PC stats or phot
 |---|---|
 | **"Khong thay server"** | Start `server.py`; use the same network (guest WiFi often blocks devices); check the firewall |
 | "Khong thay server (IP nhap tay)" | The manual IP is wrong or changed. Run WiFi setup and clear **IP server** |
+| Server is running but the board never connects | `AUTH_KEY` differs between `server.py` and the `.ino`. Make them identical and flash again |
 | **"Mat ket noi server"** | Restart `server.py`; the board reconnects |
+| **"Khong noi duoc Cloudflare"** | Check the `wss://` address (tunnel URL changed? `cloudflared` still running?). See section 11 |
+| "Chua lay duoc gio (NTP bi chan?)" | The board needs internet time to verify the TLS certificate. Allow NTP (UDP 123) on your network |
+| "Thieu goi chung chi TLS" | The firmware was built without the certificate bundle. Use esp32 core 3.x and rebuild |
 | **"Không phát được"** or YouTube asks to sign in | Update: `pip install -U "yt-dlp[default]"`; then see section 10 |
 | **"Không nghe được đài này"** | Fix the URL in `RADIO_data.json` |
 | Picture but no sound | Check I2S wiring; raise volume with BACK |
@@ -376,6 +393,7 @@ Battery auto-off works on the clock screen only, and not on the PC stats or phot
 | One click moves two steps | Change `#define ENC_STEPS 2` to `4` and flash again |
 | Weather, news or rates empty | Check the PC's internet |
 | No QR code / no PC stats | `pip install qrcode psutil`, restart the server |
+| Need more detail on a problem | Turn on **Cài đặt → Nhật ký** and read the serial monitor and server window |
 
 Open the firewall (command window as Administrator):
 
@@ -394,15 +412,35 @@ Or set `COOKIES_BROWSER = "chrome"` (`"edge"`, `"firefox"`) near the top of `ser
 
 **Never share `cookies.txt`**: it contains your login session. Do not commit it to Git.
 
-## 11. Technical Info
+## 11. Remote Use with Cloudflare Tunnel (optional)
+
+Use this when the board is **not** on the same network as the PC (for example, the board at the office and the PC at home). A Cloudflare Tunnel gives the server an `https://` address without opening any port on your router.
+
+1. On the PC, install `cloudflared` (`winget install Cloudflare.cloudflared`) and start a tunnel to the server:
+
+```
+cloudflared tunnel --url http://localhost:8080
+```
+
+2. It prints an address like `https://abc-def.trycloudflare.com`. Keep this window open together with `server.py`.
+3. In the board's WiFi setup (section 6), enter it in **IP server** as `wss://abc-def.trycloudflare.com`.
+4. Save. The board now connects through the tunnel. The same `https://` address opens the web control page from anywhere.
+
+Things to know:
+- The board checks Cloudflare's TLS certificate, so it must get the correct time from the internet (NTP) at connection time.
+- Video, audio and UI all travel over one TCP connection, so it is more sensitive to a weak connection than the local UDP mode. Set quality to **Low** if it stutters.
+- A free quick tunnel gets a **new address every time** `cloudflared` restarts, so you must update **IP server** on the board. A named tunnel on your own domain keeps a fixed address.
+- **Security:** the web page becomes reachable from the internet. Keep the PIN **on** and use **Random** or your own PIN (4 digits is weak on its own). Remember the disclaimer: do not rebroadcast content publicly.
+
+## 12. Technical Info
 
 | Port | Protocol | Purpose |
 |---|---|---|
-| 8080 | TCP | Web page and board channel (UI, audio, control) |
+| 8080 | TCP | Web page, board channel (`/stream`: UI, audio, control) and WebSocket channel for tunnels (`/ws`) |
 | 8081 | UDP | Server beacon for auto-discovery |
-| 8082 | UDP | Video |
+| 8082 | UDP | Video (local network mode) |
 
-External services: YouTube, SponsorBlock, Open-Meteo, Tuổi Trẻ (Thanh Niên and Dân trí as fallbacks), vang.today, Vietcombank.
+External services: YouTube (and its thumbnail and search-suggestion servers), SponsorBlock, Open-Meteo, Tuổi Trẻ (Thanh Niên and Dân trí as fallbacks), vang.today, Vietcombank.
 
 ```
 Server folder
@@ -473,24 +511,30 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 **Phát nội dung**
 - Xem YouTube ở 320×170: tìm kiếm, hoặc dán link video / playlist (tối đa 100 bài).
 - **Chế độ nhạc**: chỉ phát tiếng 44.1 kHz, có ảnh bìa và hiệu ứng phổ 32 cột do board tự tính. Nhạc có thể phát nền trong khi duyệt menu.
-- **Radio trực tiếp** (mặc định là các đài VOV, sửa được trong `RADIO_data.json`).
-- Hàng đợi, yêu thích, lịch sử, lưu playlist (tối đa 30), "Dành cho bạn", xem video của kênh.
+- **Radio trực tiếp** (mặc định là các đài VOV, sửa được trong `RADIO_data.json`). Luồng bị ngắt sẽ tự nối lại.
+- Hàng đợi (giữ lại sau khi khởi động lại), yêu thích, lịch sử, lưu playlist (tối đa 30), "Dành cho bạn", xem video của kênh.
 - Xem tiếp từ chỗ đã dừng (video từ 5 phút trở lên).
-- Lặp lại, ngẫu nhiên, hẹn giờ tắt, cân bằng âm lượng, tự phát bài liên quan.
+- Lặp lại, ngẫu nhiên, hẹn giờ tắt, cân bằng âm lượng, tự phát bài liên quan. Bài kế được chuẩn bị sẵn ngay trước khi bài hiện tại kết thúc.
 - Tự bỏ qua đoạn tài trợ, tự quảng cáo, kêu gọi like/đăng ký (SponsorBlock); chế độ nhạc bỏ cả đoạn không phải nhạc.
 
 **Thiết bị**
 - **Màn hình đồng hồ** 7 trang: giờ và lịch âm, thời tiết 6 ngày, lịch tháng, thông số PC, đọc tin tức, giá vàng và tỷ giá, khung ảnh.
+- Thanh trạng thái hiện giờ, sóng WiFi và pin (có biểu tượng tia sét khi cắm USB).
 - Trang điều khiển web cho điện thoại / PC, bảo vệ bằng mã PIN, đăng nhập nhanh bằng mã QR.
-- Tự giảm sáng, tắt màn hình, tắt nguồn, tự tắt khi dùng pin, hiển thị pin và cảnh báo pin yếu (15% và 5%).
+- Tùy chọn **dùng từ xa qua internet** bằng Cloudflare Tunnel (mục 11).
+- Menu Màn chính và Cài đặt cuộn mượt ngay trên board.
+- Tự giảm sáng, tắt màn hình, tắt nguồn, tự tắt khi dùng pin, cảnh báo pin yếu (15% và 5%).
+- Tùy chọn bật nhật ký gỡ lỗi (serial monitor và cửa sổ server).
 
 ## 🔧 Cách hoạt động
 
 - Server dùng `yt-dlp` lấy link stream và `ffmpeg` chuyển sang MJPEG 320×170 (nguồn tối đa 480p, tối đa 24 fps). Nếu link trực tiếp lỗi, server chuyển sang đọc qua pipe của `yt-dlp`.
-- **Hình** truyền qua UDP: mỗi khung JPEG được chia thành gói 1200 byte. Board ghép lại và giải mã bằng phần mềm (JPEGDEC).
-- **Tiếng** (PCM 16 kHz cho video, 44.1 kHz cho nhạc và radio), giao diện và lệnh điều khiển truyền qua TCP. Board có bộ đệm tiếng 1.5 MB và bộ đệm hình 4 MB.
+- **Trong mạng nội bộ**, hình truyền qua UDP: mỗi khung JPEG được chia thành gói 1200 byte. Board ghép lại và giải mã bằng phần mềm (JPEGDEC). Tiếng (PCM 16 kHz cho video, 44.1 kHz cho nhạc và radio), giao diện và lệnh điều khiển truyền qua TCP.
+- **Qua Cloudflare Tunnel** (địa chỉ `wss://`), mọi thứ (hình, tiếng, giao diện, điều khiển) đi chung một kết nối WebSocket trên TCP.
+- Board có bộ đệm tiếng 1.5 MB và bộ đệm hình 4 MB.
 - **Đồng bộ hình tiếng**: board theo dõi vị trí âm thanh thực sự đang ra loa (qua I2S DMA) và hiện khung hình có mốc thời gian khớp.
-- **Giao diện** được vẽ trên server. Màn hình gửi dạng RLE 16-bit không mất dữ liệu (dùng JPEG nếu quá lớn); khung chuyển động menu là JPEG. Thanh HUD và thông báo là các lớp board chồng lên video.
+- **Giao diện** được vẽ trên server. Màn hình gửi dạng RLE 16-bit không mất dữ liệu (dùng JPEG nếu quá lớn). Với menu Màn chính và Cài đặt, server chỉ gửi cả danh sách một lần rồi board tự cuộn; các menu khác dùng khung chuyển động JPEG từ server. Thanh HUD và thông báo là các lớp board chồng lên video. Ở chế độ nhạc, board tự vẽ đồng hồ thời gian và thanh tiến trình.
+- **Khóa bảo mật**: board xác thực với server bằng `AUTH_KEY`, giá trị này phải giống hệt nhau trong `server.py` và file `.ino` (mục 4).
 - Board gửi ngược về server: phím bấm, vị trí phát, điện áp pin và cường độ WiFi.
 
 ## 1. Yêu cầu
@@ -506,7 +550,7 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 
 **Phần mềm:** Python 3.10 trở lên, ffmpeg, deno, Arduino IDE. Đã kiểm thử trên Windows 10/11; macOS và Linux cũng nên chạy được.
 
-**Mạng:** PC và board phải cùng **mạng nội bộ**, board cần WiFi **2.4 GHz**. PC cần có internet.
+**Mạng:** PC và board phải cùng **mạng nội bộ**, board cần WiFi **2.4 GHz**. PC cần có internet. (Không cùng mạng? Xem mục 11.)
 
 ## 2. Đấu dây
 
@@ -566,6 +610,8 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Chạy server
 
+**Khóa bảo mật:** gần đầu `server.py` có dòng `AUTH_KEY = "..."`, file `.ino` cũng có dòng giống vậy. Hai giá trị **phải giống nhau**, nếu không board sẽ không kết nối được. **Trong code đã có sẵn `AUTH_KEY` hợp lệ, không khuyến khích sửa khóa này.**
+
 Đặt `server.py` vào một thư mục (ví dụ `C:\Main`), mở cửa sổ lệnh tại đó và chạy:
 
 ```
@@ -601,6 +647,8 @@ Giữ cửa sổ này mở trong khi dùng thiết bị.
 3. **Boards Manager:** cài **esp32** của Espressif, bản **3.x** (bản 2.x không biên dịch được).
 4. **Library Manager:** cài **LovyanGFX**, **JPEGDEC** (Larry Bank), **WiFiManager** (tzapu).
 
+**Trước khi nạp:** giữ nguyên `AUTH_KEY` ở đầu file `.ino` (đã khớp với `server.py`).
+
 **Menu Tools**
 
 | Cài đặt | Giá trị |
@@ -621,7 +669,7 @@ Giữ cửa sổ này mở trong khi dùng thiết bị.
 2. Trên điện thoại, kết nối mạng **`ESP32_S3`** (không mật khẩu).
 3. Trang cấu hình tự mở, hoặc truy cập `192.168.4.1`.
 4. Chọn **Configure WiFi**, chọn mạng 2.4 GHz và nhập mật khẩu.
-5. Để trống **IP server** để board tự tìm PC. Chỉ điền khi tự tìm không được; đã nhập IP tay thì board không tự tìm nữa.
+5. Để trống **IP server** để board tự tìm PC. Chỉ điền khi tự tìm không được hoặc khi dùng tunnel. Giá trị hợp lệ: IP hoặc tên miền **không kèm cổng** (ví dụ `192.168.1.5`), hoặc địa chỉ `wss://` của Cloudflare (mục 11). Đã nhập tay thì board không tự tìm nữa.
 6. Bấm **Save**. Board sẽ kết nối.
 
 **Cài lại:** giữ núm khi bật nguồn hoặc reset, giữ khoảng 1.5 giây. Trang cấu hình cũng tự mở khi mất WiFi quá 60 giây.
@@ -645,7 +693,7 @@ Mỗi lần bật, board tự kiểm tra:
 | `[FAIL] Audio` | Không khởi tạo được I2S hoặc bộ đệm tiếng. Vẫn xem được hình, không có tiếng |
 | `[FAIL] Memory` | Thường do chọn sai PSRAM. **Board dừng tại đây** |
 
-`Audio OK` không có nghĩa là loa đã đấu đúng: board không thể phát hiện module khuếch đại.
+`Audio OK` không có nghĩa là loa đã đấu đúng: board không thể phát hiện module khuếch đại. Khi dùng địa chỉ `wss://`, dòng Server chỉ hiện `Cloudflare`; kết nối thật được thực hiện sau đó.
 
 Nếu thiếu `deno`, `yt-dlp-ejs`, `psutil`, `qrcode` hoặc `cookies.txt`, màn hình **"Thiếu file hỗ trợ"** sẽ hiện. Bấm nút bất kỳ để tiếp tục. `cookies.txt` chỉ cần khi YouTube đòi đăng nhập (mục 10).
 
@@ -667,7 +715,7 @@ Nếu thiếu `deno`, `yt-dlp-ejs`, `psutil`, `qrcode` hoặc `cookies.txt`, mà
 | BACK | Quay lại |
 | HOME / giữ rất lâu | Về màn hình chính |
 
-Tùy chọn của video: phát ngay, thêm vào hàng đợi (hoặc đổi thứ tự / xóa nếu đã có), yêu thích, xem kênh.
+Tùy chọn của video: phát ngay, thêm vào hàng đợi (hoặc đổi thứ tự / xóa / xóa cả hàng đợi nếu đã có), yêu thích, xem kênh.
 
 **Đang phát video, nhạc hoặc radio**
 
@@ -682,7 +730,7 @@ Tùy chọn của video: phát ngay, thêm vào hàng đợi (hoặc đổi th�
 
 Khi đang tải, bấm núm hoặc BACK để hủy. Khi màn hình đã **tắt** (chế độ chờ), lần bấm đầu chỉ đánh thức.
 
-**Menu Đang phát:** tiếp tục, danh sách phát, lưu playlist, duyệt bài khác (nhạc), âm lượng, chuyển Video ↔ Nhạc, bài trước, phát lại từ đầu, lặp lại, ngẫu nhiên, hẹn giờ tắt, bài kế, yêu thích, video của kênh, dừng, về màn chính. Radio có menu ngắn hơn.
+**Menu Đang phát:** tiếp tục, danh sách phát, lưu playlist, duyệt bài khác (nhạc), âm lượng, chuyển Video ↔ Nhạc, bài trước, phát lại từ đầu, lặp lại, ngẫu nhiên, hẹn giờ tắt, bài kế, yêu thích, video của kênh, dừng, về màn chính. Radio có menu ngắn hơn (tiếp tục, đài khác vẫn phát, âm lượng, đài kế / trước, hẹn giờ tắt, dừng, về màn chính).
 
 ### 8.2. Bàn phím trên màn hình (Tìm kiếm)
 
@@ -695,7 +743,7 @@ Khi đang tải, bấm núm hoặc BACK để hủy. Khi màn hình đã **tắt
 | BACK | Xóa một ký tự (ô trống thì đóng bàn phím) |
 | HOME | Dấu cách |
 
-Phía trên có 3 gợi ý: từ khóa gần đây, sau đó là gợi ý trực tiếp từ YouTube. Bàn phím không có dấu, hãy gõ không dấu (ví dụ `nhac tre`). Mục **Chủ đề** có sẵn 10 chủ đề.
+Phía trên có 3 gợi ý: từ khóa gần đây, sau đó là gợi ý trực tiếp từ YouTube. Bàn phím không có dấu, hãy gõ không dấu (ví dụ `nhac tre`). Thoát bàn phím giữa chừng thì chữ đã gõ được giữ lại cho lần sau. Mục **Chủ đề** có sẵn 10 chủ đề.
 
 ### 8.3. Điều khiển bằng điện thoại / PC (khuyên dùng)
 
@@ -703,9 +751,9 @@ Phía trên có 3 gợi ý: từ khóa gần đây, sau đó là gợi ý trực
 2. Trên board mở **Web**, quét mã QR, hoặc mở địa chỉ và nhập PIN 4 số.
 3. Gõ từ khóa hoặc dán link video / playlist.
 
-Trang có các tab **Kết quả, Hàng đợi, Playlist, Radio, Yêu thích, Đã xem, Ảnh**, cùng các nút tạm dừng, ±30 giây, trước / sau, dừng, lưu yêu thích, âm lượng, độ sáng, chế độ Video / Nhạc, hẹn giờ tắt và **Đổi PIN**. Trên PC, `Alt+↑` / `Alt+↓` chỉnh âm lượng 5 đơn vị.
+Trang có các tab **Kết quả, Hàng đợi** (đổi thứ tự, xóa, xóa cả hàng đợi), **Playlist** (lưu danh sách đang phát, phát, xóa), **Radio, Yêu thích, Đã xem** (có nút xóa lịch sử) và **Ảnh**. Phía dưới là thanh đang phát với thanh tiến trình kéo được (bấm để tua), tạm dừng, ±30 giây, trước / sau, dừng, lưu yêu thích, âm lượng, độ sáng, chế độ Video / Nhạc, hẹn giờ tắt, mức pin và **Đổi PIN**. Trang sẽ báo khi thiết bị tắt hoặc mất kết nối, và khi còn thiếu file hỗ trợ. Trên PC, `Alt+↑` / `Alt+↓` chỉnh âm lượng 5 đơn vị.
 
-**Bảo mật:** trang dùng HTTP thường, chỉ dành cho mạng nhà. **Không** mở (port forward) cổng 8080 ra internet. Sai PIN 5 lần sẽ khóa 5 phút. Đổi PIN sẽ đăng xuất mọi trình duyệt. Không đăng nhập PIN được khi màn hình đang tắt.
+**Bảo mật:** trang dùng HTTP thường, dành cho mạng nhà. **Không** mở (port forward) cổng 8080 ra internet; nếu cần dùng từ xa hãy dùng Cloudflare Tunnel (mục 11). Sai PIN 5 lần sẽ khóa 5 phút. Đổi PIN sẽ đăng xuất mọi trình duyệt. Không đăng nhập PIN được khi màn hình đang tắt. Đừng đặt **Mã PIN web** là Tắt trừ khi bạn tin mọi người trong mạng: khi tắt PIN, trang không cần đăng nhập.
 
 ### 8.4. Màn hình chính
 
@@ -730,23 +778,23 @@ Trang có các tab **Kết quả, Hàng đợi, Playlist, Radio, Yêu thích, Đ
 
 ### 8.5. Màn hình đồng hồ
 
-Tự mở sau 5 phút không thao tác (bài đang tạm dừng sẽ bị dừng, xem lại bằng **Xem tiếp**). Xoay để đổi trang. Bấm hoặc BACK để thoát; HOME về màn chính.
+Tự mở sau 5 phút không thao tác (bài đang tạm dừng sẽ bị dừng, xem lại bằng **Xem tiếp**). Xoay để đổi trang. Bấm hoặc BACK để thoát; HOME về màn chính. Trang đầu tiên giảm sáng màn hình để tiết kiệm điện và bảo vệ panel.
 
 | Trang | Nội dung |
 |---|---|
 | 1 | Giờ, ngày dương và âm, ngày lễ, thời tiết hiện tại (giảm sáng) |
 | 2 | Dự báo 6 ngày |
-| 3 | Lịch tháng (giữ + xoay: đổi tháng) |
-| 4 | Thông số PC: CPU, RAM, ổ đĩa, mạng (cần `psutil`) |
+| 3 | Lịch tháng kèm ngày âm (giữ + xoay: đổi tháng) |
+| 4 | Thông số PC: CPU, RAM, ổ đĩa, tốc độ mạng và đồ thị CPU (cần `psutil`) |
 | 5 | Tin tức (giữ + xoay: nhóm tin khác; tự đổi mỗi 10 giây) |
-| 6 | Giá vàng SJC và tỷ giá Vietcombank (USD, EUR, JPY, CNY) |
+| 6 | Giá vàng SJC (miếng và nhẫn, có mũi tên tăng giảm) và tỷ giá Vietcombank (USD, EUR, JPY, CNY) |
 | 7 | Khung ảnh (giữ + xoay: ảnh khác) |
 
 **Đọc tin (trang 5):** bấm để vào chế độ chọn, xoay chọn tin, bấm để đọc, xoay để cuộn, bấm để quay lại. Giữ + xoay trái hoặc BACK để lùi một cấp.
 
 Thành phố mặc định là **TP. Hồ Chí Minh**, đổi tại **Cài đặt → Địa điểm thời tiết**.
 
-**Khung ảnh:** trên web mở tab **Ảnh**, chọn ảnh, kéo và phóng to, rồi **Lưu vào khung ảnh**. Tối đa 100 ảnh, lưu trong `Picture_data/`.
+**Khung ảnh:** trên web mở tab **Ảnh**, chọn ảnh, kéo và phóng to trong khung xem trước (đúng tỉ lệ màn hình thiết bị), rồi **Lưu vào khung ảnh**. **Vừa khung** hiện trọn bức ảnh, **Lấp đầy** phủ kín màn hình. Tối đa 100 ảnh, lưu trong `Picture_data/`, xóa ảnh ngay tại tab này.
 
 **Đài radio** lưu trong `RADIO_data.json`:
 
@@ -781,10 +829,13 @@ Luồng bị ngắt sẽ được nối lại tối đa 3 lần.
 | Hệ thống | Địa điểm thời tiết | 34 tỉnh / thành |
 | | Mã PIN web | **Ngẫu nhiên**, Cố định (`1510` hoặc PIN bạn đặt), Tắt |
 | | Tự tắt khi dùng pin | Tắt, 10, **30**, 60 phút |
+| | Nhật ký | Bật, **Tắt** |
 | | Xóa lịch sử xem | Xóa lịch sử |
 | | Thông tin | Địa chỉ và cấu hình |
 
 Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ trang thông số PC, khung ảnh và khi đang đọc tin. Chế độ và chất lượng chỉnh tại đây áp dụng từ video sau; chuyển từ menu Đang phát hoặc web thì áp dụng ngay.
+
+**Nhật ký:** khi bật, board in trạng thái ra serial monitor (115200 baud) và server in chi tiết phát ra cửa sổ lệnh. Dùng bình thường thì nên tắt.
 
 ## 9. Khắc phục sự cố
 
@@ -792,7 +843,11 @@ Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ
 |---|---|
 | **"Khong thay server"** | Chạy `server.py`; dùng cùng mạng (WiFi khách thường chặn thiết bị); kiểm tra firewall |
 | "Khong thay server (IP nhap tay)" | IP nhập tay sai hoặc đã đổi. Vào cài WiFi và xóa **IP server** |
+| Server đang chạy nhưng board không bao giờ kết nối | `AUTH_KEY` trong `server.py` và `.ino` khác nhau. Sửa cho giống rồi nạp lại |
 | **"Mat ket noi server"** | Chạy lại `server.py`; board tự kết nối |
+| **"Khong noi duoc Cloudflare"** | Kiểm tra địa chỉ `wss://` (link tunnel đã đổi? `cloudflared` còn chạy không?). Xem mục 11 |
+| "Chua lay duoc gio (NTP bi chan?)" | Board cần lấy giờ internet để kiểm tra chứng chỉ TLS. Cho phép NTP (UDP 123) trên mạng |
+| "Thieu goi chung chi TLS" | Firmware biên dịch thiếu gói chứng chỉ. Dùng esp32 core 3.x và biên dịch lại |
 | **"Không phát được"** hoặc YouTube đòi đăng nhập | Cập nhật: `pip install -U "yt-dlp[default]"`; sau đó xem mục 10 |
 | **"Không nghe được đài này"** | Sửa link trong `RADIO_data.json` |
 | Có hình, không có tiếng | Kiểm tra dây I2S; bấm BACK để tăng âm lượng |
@@ -802,6 +857,7 @@ Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ
 | Một nấc xoay nhảy hai mục | Đổi `#define ENC_STEPS 2` thành `4` rồi nạp lại |
 | Thời tiết, tin, tỷ giá trống | Kiểm tra internet của PC |
 | Không có mã QR / thông số PC | `pip install qrcode psutil`, chạy lại server |
+| Cần biết chi tiết lỗi | Bật **Cài đặt → Nhật ký** rồi xem serial monitor và cửa sổ server |
 
 Mở firewall (cửa sổ lệnh quyền Administrator):
 
@@ -820,15 +876,35 @@ Hoặc đặt `COOKIES_BROWSER = "chrome"` (`"edge"`, `"firefox"`) ở phần đ
 
 **Không chia sẻ `cookies.txt`** vì file chứa phiên đăng nhập của bạn. Không đưa file này lên Git.
 
-## 11. Thông tin kỹ thuật
+## 11. Dùng từ xa bằng Cloudflare Tunnel (tùy chọn)
+
+Dùng khi board **không** cùng mạng với PC (ví dụ board ở cơ quan, PC ở nhà). Cloudflare Tunnel cấp cho server một địa chỉ `https://` mà không cần mở cổng trên router.
+
+1. Trên PC, cài `cloudflared` (`winget install Cloudflare.cloudflared`) rồi mở tunnel tới server:
+
+```
+cloudflared tunnel --url http://localhost:8080
+```
+
+2. Lệnh sẽ in ra địa chỉ dạng `https://abc-def.trycloudflare.com`. Giữ cửa sổ này mở cùng với `server.py`.
+3. Trong trang cài WiFi của board (mục 6), nhập vào **IP server** dưới dạng `wss://abc-def.trycloudflare.com`.
+4. Bấm Save. Board sẽ kết nối qua tunnel. Cũng địa chỉ `https://` đó mở được trang điều khiển web từ bất cứ đâu.
+
+Cần biết:
+- Board kiểm tra chứng chỉ TLS của Cloudflare, nên khi kết nối phải lấy được giờ chính xác từ internet (NTP).
+- Hình, tiếng và giao diện đều đi chung một kết nối TCP, nên nhạy với mạng yếu hơn chế độ UDP nội bộ. Nếu bị giật, hãy chọn chất lượng **Thấp**.
+- Tunnel nhanh miễn phí sẽ có **địa chỉ mới mỗi lần** `cloudflared` chạy lại, bạn phải cập nhật lại **IP server** trên board. Tunnel đặt tên trên tên miền riêng thì giữ địa chỉ cố định.
+- **Bảo mật:** trang web lúc này truy cập được từ internet. Hãy để PIN **bật**, dùng PIN **Ngẫu nhiên** hoặc PIN riêng (4 số tự nó khá yếu). Nhớ tuyên bố miễn trừ: không phát sóng lại nội dung công khai.
+
+## 12. Thông tin kỹ thuật
 
 | Cổng | Giao thức | Mục đích |
 |---|---|---|
-| 8080 | TCP | Trang web và kênh board (giao diện, tiếng, điều khiển) |
+| 8080 | TCP | Trang web, kênh board (`/stream`: giao diện, tiếng, điều khiển) và kênh WebSocket cho tunnel (`/ws`) |
 | 8081 | UDP | Beacon để board tự tìm server |
-| 8082 | UDP | Hình |
+| 8082 | UDP | Hình (chế độ mạng nội bộ) |
 
-Dịch vụ bên ngoài: YouTube, SponsorBlock, Open-Meteo, Tuổi Trẻ (dự phòng Thanh Niên, Dân trí), vang.today, Vietcombank.
+Dịch vụ bên ngoài: YouTube (kèm máy chủ ảnh thu nhỏ và gợi ý tìm kiếm), SponsorBlock, Open-Meteo, Tuổi Trẻ (dự phòng Thanh Niên, Dân trí), vang.today, Vietcombank.
 
 ```
 Thư mục server
