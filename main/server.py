@@ -1,5 +1,7 @@
 # Buid For ESP32 S3 1.9" Parallel 8 Bit
 # By Nguyen Thoai
+import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -128,6 +130,7 @@ SB_API = "https://sponsor.ajay.app/api/skipSegments"
 SB_CATS = ["sponsor", "selfpromo", "interaction"]
 SB_MUSIC_CATS = SB_CATS + ["music_offtopic"]
 PIN_FIXED = "1510"
+AUTH_KEY = "342e6dc687efbf0522bd52a294510294c9f1035cdda5a699c0f92118acaa0354"
 ANIM_STEP = 0.034
 ANIM_TIME = 0.34
 ANIM_JPEG = True
@@ -2223,7 +2226,7 @@ class UdpOut:
         while True:
             try:
                 d, a = self.s.recvfrom(64)
-                if d[:1] == b"?":
+                if d[:1] == b"?" and secrets.compare_digest(d[1:], AUTH_KEY.encode()):
                     if self.addr != a:
                         print("[udp] ESP32-S3:", a[0], a[1])
                     self.addr = a
@@ -2555,6 +2558,7 @@ class Display:
         self.night = False
         self.off = False
         self.native = False
+        self.tcp_video = False
 
     def push(self, kind, data):
         with self.cond:
@@ -2587,8 +2591,16 @@ class Display:
 
     def reset(self, sess, active, audio, rate=0, video=False):
         with self.cond:
+            if self.tcp_video:
+                self.q = deque(x for x in self.q if x[0] not in ("T", "A"))
             flags = (1 if audio else 0) | (2 if active else 0) | (4 if video else 0)
             self.q.append(("C", frame_msg(b"R", struct.pack(">HBI", sess, flags, rate))))
+            self.cond.notify_all()
+
+    def video(self, sess, pts, jpg):
+        msg = frame_msg(b"T", struct.pack(">HI", sess, pts) + jpg)
+        with self.cond:
+            self.q.append(("T", msg))
             self.cond.notify_all()
 
     def set_layer(self, lid, payload):
@@ -5003,7 +5015,10 @@ class App:
                     except Exception:
                         pass
                 if len(jpg) <= MAX_TFRAME:
-                    UDP.video(ms, pts, jpg)
+                    if self.disp.tcp_video:
+                        self.disp.video(ms, pts, jpg)
+                    else:
+                        UDP.video(ms, pts, jpg)
                 n += 1
                 last_pts = pts
             if n:
@@ -5509,13 +5524,79 @@ setInterval(poll,1000);boot();
 
 
 STREAM_KNOWN = [None]
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-def stream_allowed(ip):
-    known = {UDP.addr[0]} if UDP.addr else set()
-    if STREAM_KNOWN[0]:
-        known.add(STREAM_KNOWN[0])
-    return not known or ip in known
+def ws_frame(data, op=2):
+    n = len(data)
+    if n < 126:
+        head = struct.pack(">BB", 0x80 | op, n)
+    elif n < 65536:
+        head = struct.pack(">BBH", 0x80 | op, 126, n)
+    else:
+        head = struct.pack(">BBQ", 0x80 | op, 127, n)
+    return head + data
+
+
+def ws_unmask(data, mask, pos=0):
+    if not mask:
+        return data
+    return bytes(b ^ mask[(pos + i) & 3] for i, b in enumerate(data))
+
+
+class WsReader:
+    def __init__(self, sock, on_ping):
+        self.s, self.on_ping = sock, on_ping
+        self.remain, self.mask, self.mpos = 0, b"", 0
+
+    def _exact(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.s.recv(n - len(buf))
+            if not chunk:
+                return None
+            buf += chunk
+        return buf
+
+    def recv(self, n):
+        while True:
+            if self.remain == 0:
+                h = self._exact(2)
+                if h is None:
+                    return b""
+                op, ln, masked = h[0] & 0x0F, h[1] & 0x7F, bool(h[1] & 0x80)
+                if ln in (126, 127):
+                    e = self._exact(2 if ln == 126 else 8)
+                    if e is None:
+                        return b""
+                    ln = struct.unpack(">H" if len(e) == 2 else ">Q", e)[0]
+                mask = b""
+                if masked:
+                    mask = self._exact(4)
+                    if mask is None:
+                        return b""
+                if op == 8 or ln > (1 << 20):
+                    return b""
+                if op in (9, 10):
+                    payload = self._exact(ln) if ln else b""
+                    if payload is None:
+                        return b""
+                    if op == 9:
+                        self.on_ping(ws_unmask(payload, mask))
+                    continue
+                self.remain, self.mask, self.mpos = ln, mask, 0
+                continue
+            chunk = self.s.recv(min(n, self.remain))
+            if not chunk:
+                return b""
+            chunk = ws_unmask(chunk, self.mask, self.mpos)
+            self.mpos += len(chunk)
+            self.remain -= len(chunk)
+            return chunk
+
+
+def stream_allowed(key):
+    return secrets.compare_digest(key.encode("utf-8", "replace"), AUTH_KEY.encode())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -5542,8 +5623,14 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/":
             self._send(200, PAGE)
+        elif u.path == "/ws":
+            if (not stream_allowed(self.headers.get("X-Key", ""))
+                    or "websocket" not in self.headers.get("Upgrade", "").lower()):
+                self._send(403, "forbidden", "text/plain")
+                return
+            self.stream(ws=True)
         elif u.path == "/stream":
-            if self.headers.get("Host") != "ESP32S3" or not stream_allowed(self.client_address[0]):
+            if self.headers.get("Host") != "ESP32S3" or not stream_allowed(self.headers.get("X-Key", "")):
                 self._send(403, "forbidden", "text/plain")
                 return
             self.stream()
@@ -5594,7 +5681,10 @@ class Handler(BaseHTTPRequestHandler):
                    for c in self.headers.get("Cookie", "").split(";"))
 
     def login(self, pin):
-        result = app.check_pin(self.client_address[0], pin)
+        ip = self.client_address[0]
+        if ip in ("127.0.0.1", "::1") and self.headers.get("CF-Connecting-IP"):
+            ip = self.headers.get("CF-Connecting-IP")
+        result = app.check_pin(ip, pin)
         data = json.dumps({"result": result}).encode()
         try:
             self.send_response(200)
@@ -5608,19 +5698,37 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def stream(self):
+    def stream(self, ws=False):
+        conn = self.connection
+        wlock = threading.Lock()
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            conn = self.connection
+            if ws:
+                acc = base64.b64encode(hashlib.sha1(
+                    (self.headers.get("Sec-WebSocket-Key", "") + WS_GUID).encode()).digest()).decode()
+                self.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                                  f"Connection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n").encode())
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32 * 1024)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, (256 if ws else 32) * 1024)
         except OSError:
             return
+
+        def send(data):
+            with wlock:
+                self.wfile.write(ws_frame(data) if ws else data)
+
+        def pong(payload):
+            with wlock:
+                self.wfile.write(ws_frame(payload, 10))
+
+        rx = WsReader(conn, pong) if ws else conn
         STREAM_KNOWN[0] = self.client_address[0]
         with app.lock:
+            app.disp.tcp_video = ws
             app.disp.native = self.headers.get("X-Native") == "1"
             app.native_sig, app.key_count, app.hud_key = None, 0, None
         app.on_connect()
@@ -5632,7 +5740,7 @@ class Handler(BaseHTTPRequestHandler):
             bat_log = 0
             try:
                 while True:
-                    data = conn.recv(256)
+                    data = rx.recv(256)
                     if not data:
                         break
                     buf += data
@@ -5724,7 +5832,7 @@ class Handler(BaseHTTPRequestHandler):
                 out += parts
                 if not out:
                     out.append(frame_msg(b"H"))
-                self.wfile.write(b"".join(out))
+                send(b"".join(out))
         except OSError:
             pass
         closed.set()
