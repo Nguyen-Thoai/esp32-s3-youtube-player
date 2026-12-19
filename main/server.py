@@ -4233,6 +4233,7 @@ class App:
             Entry("Đổi ảnh", f"< {photo_sec_label(s)} >",
                   adj=lambda d: photo_sec_adj(self, d), icon="gear"),
             H("Hệ thống"),
+            Entry("Kết nối", "Internet" if self.disp.tcp_video else "LAN", icon="web"),
             Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
             Entry("Mã PIN web", f"< {s['pin']} >" if s.get("pin_on", True) else "< Tắt >",
                   adj=self._pin_adj, icon="web"),
