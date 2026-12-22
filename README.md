@@ -58,19 +58,19 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 - Status bar with time, WiFi signal and battery (a bolt icon when on USB power).
 - Web control page for phone or PC, protected by a PIN, with QR code login.
 - Optional **remote use over the internet** through a Cloudflare Tunnel (section 11).
-- Home and Settings menus scroll smoothly on the board itself.
+- Menus scroll smoothly on the board itself.
 - Auto dimming, screen off, power off, auto power-off on battery, low-battery warnings (15% and 5%).
 - Optional debug log (serial monitor and server console).
 
 ## 🔧 How It Works
 
-- The server uses `yt-dlp` to get stream URLs and `ffmpeg` to convert them to MJPEG 320×170 (source up to 480p, up to 24 fps). If the direct link fails, it falls back to piping through `yt-dlp`.
+- The server uses `yt-dlp` to get stream URLs and `ffmpeg` to convert them to MJPEG 320×170 (source up to 480p; 8, 16 or 24 fps depending on the quality setting, 16 may run at 15). If the direct link fails, it falls back to piping through `yt-dlp`.
 - **On the local network**, video travels over UDP: each JPEG frame is split into 1200-byte packets. The board reassembles them and decodes them in software (JPEGDEC). Audio (PCM, 16 kHz for video, 44.1 kHz for music and radio), UI and control messages travel over TCP.
-- **Through a Cloudflare Tunnel** (`wss://` address), everything (video, audio, UI, control) travels over one WebSocket on TCP.
+- **Through a Cloudflare Tunnel** (`wss://` address), everything travels over WebSocket on TCP. When the board has enough free RAM it opens separate channels for video and audio.
 - The board has a 1.5 MB audio buffer and a 4 MB video buffer.
 - **A/V sync**: the board tracks the audio position actually leaving the I2S DMA and shows the frame whose timestamp matches it.
-- **UI** is rendered on the server. Screens are sent as lossless 16-bit RLE (JPEG if too large). For the Home and Settings menus, the server sends the whole list once and the board scrolls it by itself; other menus use JPEG animation frames from the server. The HUD and pop-up notes are layers the board composites over the video. In music mode the board draws the time counter and progress bar itself.
-- **Security key**: the board proves itself to the server with `AUTH_KEY`, a value that must be identical in `server.py` and in the `.ino` (section 4).
+- **UI** is rendered on the server. Screens are sent as lossless 16-bit RLE (JPEG if too large). For menus, the server sends the whole list once and the board scrolls it by itself; if a list is too large, the server draws it instead. The HUD and pop-up notes are layers the board composites over the video. In music mode the board draws the time counter and progress bar itself.
+- **Security key**: the board proves itself to the server with `AUTH_KEY`, a value that must be identical in `server.py` and in `src/main.cpp` (section 4).
 - The board sends key presses, playback position, battery voltage and WiFi signal strength back to the server.
 
 ## 1. Prerequisites
@@ -84,7 +84,7 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 | I2S amplifier + speaker | e.g. MAX98357A |
 | USB-C cable with data lines | Charge-only cables cannot flash code |
 
-**Software:** Python 3.10 or newer, ffmpeg, deno, Arduino IDE. Windows 10/11 is the tested platform; macOS and Linux should also work.
+**Software:** Python 3.10 or newer, ffmpeg, deno, VS Code with the PlatformIO extension. Windows 10/11 is the tested platform; macOS and Linux should also work.
 
 **Network:** the PC and the board must be on the **same local network**, and the board needs **2.4 GHz** WiFi. The PC needs internet access. (Not on the same network? See section 11.)
 
@@ -146,7 +146,11 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Running the Server
 
-**Security key:** near the top of `server.py` there is a line `AUTH_KEY = "..."`, and the `.ino` has the same line. The two values **must match**, otherwise the board cannot connect. **The code already contains a valid `AUTH_KEY`; changing it is not recommended.**
+**Security key:** `AUTH_KEY = "..."` near the top of `server.py` and of `src/main.cpp` must be **identical**. The key in this repository is public, so **replace it with your own** (up to 62 characters) in both files. To generate one:
+
+```
+python -c "import secrets; print(secrets.token_hex(24))"
+```
 
 Put `server.py` in a folder (e.g. `C:\Main`), open a command window there and run:
 
@@ -176,28 +180,12 @@ Keep the window open while using the device.
 
 ## 5. Flashing the Board
 
-**Libraries**
+1. Install [VS Code](https://code.visualstudio.com/), then the **PlatformIO IDE** extension.
+2. Clone or download this repository and open its folder (the one containing `platformio.ini`).
+3. Set your own `AUTH_KEY` in `src/main.cpp` (section 4).
+4. Connect the board and click **Upload** (→) in the PlatformIO toolbar, or run `pio run -t upload`.
 
-1. Install Arduino IDE 2.x.
-2. **File → Preferences → Additional boards manager URLs:** `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-3. **Boards Manager:** install **esp32** by Espressif, version **3.x** (2.x will not compile).
-4. **Library Manager:** install **LovyanGFX**, **JPEGDEC** (Larry Bank) and **WiFiManager** (tzapu).
-
-**Before uploading:** leave `AUTH_KEY` at the top of the `.ino` as it is (it already matches `server.py`).
-
-**Tools menu**
-
-| Setting | Value |
-|---|---|
-| Board | ESP32S3 Dev Module |
-| USB CDC On Boot | Enabled |
-| Flash Size | 16MB |
-| Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
-| **PSRAM** | **OPI PSRAM** (required) |
-| Flash Mode | QIO 80MHz |
-| CPU Frequency | 240MHz |
-
-**Upload:** open the `.ino`, choose the port, click **Upload**. If it fails, hold **BOOT**, reconnect USB, release, and upload again.
+The board settings and libraries (LovyanGFX, JPEGDEC, WiFiManager) are defined in `platformio.ini` and downloaded automatically. The first build takes noticeably longer than later ones. If upload fails, hold **BOOT**, reconnect USB, release, and upload again.
 
 ## 6. First-Time WiFi Setup
 
@@ -347,7 +335,7 @@ A dropped stream is retried up to 3 times.
 | Group | Item | Values (default in bold) |
 |---|---|---|
 | Playback | Chế độ phát (mode) | **Video**, Music |
-| | Chất lượng video (quality) | Low, **Medium**, High (JPEG quality) |
+| | Chất lượng video (quality) | Low (8 fps), **Medium** (16 fps), High (24 fps) |
 | | Bước tua (seek step) | **10**, 15, 30, 60 s |
 | | Tự phát video kế (autoplay next) | **On**, Off |
 | | Phát bài liên quan (play related) | **On**, Off |
@@ -380,16 +368,16 @@ Battery auto-off works on the clock screen only, and not on the PC stats or phot
 |---|---|
 | **"Khong thay server"** | Start `server.py`; use the same network (guest WiFi often blocks devices); check the firewall |
 | "Khong thay server (IP nhap tay)" | The manual IP is wrong or changed. Run WiFi setup and clear **IP server** |
-| Server is running but the board never connects | `AUTH_KEY` differs between `server.py` and the `.ino`. Make them identical and flash again |
+| Server is running but the board never connects | `AUTH_KEY` differs between `server.py` and `src/main.cpp`. Make them identical and flash again |
 | **"Mat ket noi server"** | Restart `server.py`; the board reconnects |
 | **"Khong noi duoc Cloudflare"** | Check the `wss://` address (tunnel URL changed? `cloudflared` still running?). See section 11 |
 | "Chua lay duoc gio (NTP bi chan?)" | The board needs internet time to verify the TLS certificate. Allow NTP (UDP 123) on your network |
-| "Thieu goi chung chi TLS" | The firmware was built without the certificate bundle. Use esp32 core 3.x and rebuild |
+| "Thieu goi chung chi TLS" | The firmware was built without the certificate bundle. Build with the `platform` set in `platformio.ini` |
 | **"Không phát được"** or YouTube asks to sign in | Update: `pip install -U "yt-dlp[default]"`; then see section 10 |
 | **"Không nghe được đài này"** | Fix the URL in `RADIO_data.json` |
 | Picture but no sound | Check I2S wiring; raise volume with BACK |
 | Stuttering video or audio | Move closer to the router, set quality to Low |
-| Black screen or `[FAIL] Memory` | Select **OPI PSRAM** and flash again |
+| Black screen or `[FAIL] Memory` | Keep the PSRAM lines in `platformio.ini` and check the board has OPI PSRAM |
 | Encoder direction reversed | Swap CLK and DT |
 | One click moves two steps | Change `#define ENC_STEPS 2` to `4` and flash again |
 | Weather, news or rates empty | Check the PC's internet |
@@ -429,7 +417,7 @@ cloudflared tunnel --url http://localhost:8080
 
 Things to know:
 - The board checks Cloudflare's TLS certificate, so it must get the correct time from the internet (NTP) at connection time.
-- Video, audio and UI all travel over one TCP connection, so it is more sensitive to a weak connection than the local UDP mode. Set quality to **Low** if it stutters.
+- Everything travels over TCP, so it is more sensitive to a weak connection than the local UDP mode. Set quality to **Low** if it stutters.
 - A free quick tunnel gets a **new address every time** `cloudflared` restarts, so you must update **IP server** on the board. A named tunnel on your own domain keeps a fixed address.
 - **Security:** the web page becomes reachable from the internet. Keep the PIN **on** and use **Random** or your own PIN (4 digits is weak on its own). Remember the disclaimer: do not rebroadcast content publicly.
 
@@ -437,14 +425,17 @@ Things to know:
 
 | Port | Protocol | Purpose |
 |---|---|---|
-| 8080 | TCP | Web page, board channel (`/stream`: UI, audio, control) and WebSocket channel for tunnels (`/ws`) |
+| 8080 | TCP | Web page, board channel (`/stream`: UI, audio, control) and WebSocket channels for tunnels (`/ws`, `/wsv`, `/wsa`) |
 | 8081 | UDP | Server beacon for auto-discovery |
 | 8082 | UDP | Video (local network mode) |
 
 External services: YouTube (and its thumbnail and search-suggestion servers), SponsorBlock, Open-Meteo, Tuổi Trẻ (Thanh Niên and Dân trí as fallbacks), vang.today, Vietcombank.
 
 ```
-Server folder
+Project folder
+├── platformio.ini
+├── default_16MB.csv
+├── src/main.cpp
 ├── server.py
 ├── cookies.txt          (optional)
 ├── run.bat              (optional)
@@ -523,19 +514,19 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 - Thanh trạng thái hiện giờ, sóng WiFi và pin (có biểu tượng tia sét khi cắm USB).
 - Trang điều khiển web cho điện thoại / PC, bảo vệ bằng mã PIN, đăng nhập nhanh bằng mã QR.
 - Tùy chọn **dùng từ xa qua internet** bằng Cloudflare Tunnel (mục 11).
-- Menu Màn chính và Cài đặt cuộn mượt ngay trên board.
+- Menu cuộn mượt ngay trên board.
 - Tự giảm sáng, tắt màn hình, tắt nguồn, tự tắt khi dùng pin, cảnh báo pin yếu (15% và 5%).
 - Tùy chọn bật nhật ký gỡ lỗi (serial monitor và cửa sổ server).
 
 ## 🔧 Cách hoạt động
 
-- Server dùng `yt-dlp` lấy link stream và `ffmpeg` chuyển sang MJPEG 320×170 (nguồn tối đa 480p, tối đa 24 fps). Nếu link trực tiếp lỗi, server chuyển sang đọc qua pipe của `yt-dlp`.
+- Server dùng `yt-dlp` lấy link stream và `ffmpeg` chuyển sang MJPEG 320×170 (nguồn tối đa 480p; 8, 16 hoặc 24 fps tùy mức chất lượng, mức 16 có thể chạy 15). Nếu link trực tiếp lỗi, server chuyển sang đọc qua pipe của `yt-dlp`.
 - **Trong mạng nội bộ**, hình truyền qua UDP: mỗi khung JPEG được chia thành gói 1200 byte. Board ghép lại và giải mã bằng phần mềm (JPEGDEC). Tiếng (PCM 16 kHz cho video, 44.1 kHz cho nhạc và radio), giao diện và lệnh điều khiển truyền qua TCP.
-- **Qua Cloudflare Tunnel** (địa chỉ `wss://`), mọi thứ (hình, tiếng, giao diện, điều khiển) đi chung một kết nối WebSocket trên TCP.
+- **Qua Cloudflare Tunnel** (địa chỉ `wss://`), mọi thứ đi qua WebSocket trên TCP. Khi còn đủ RAM, board mở thêm kênh riêng cho hình và tiếng.
 - Board có bộ đệm tiếng 1.5 MB và bộ đệm hình 4 MB.
 - **Đồng bộ hình tiếng**: board theo dõi vị trí âm thanh thực sự đang ra loa (qua I2S DMA) và hiện khung hình có mốc thời gian khớp.
-- **Giao diện** được vẽ trên server. Màn hình gửi dạng RLE 16-bit không mất dữ liệu (dùng JPEG nếu quá lớn). Với menu Màn chính và Cài đặt, server chỉ gửi cả danh sách một lần rồi board tự cuộn; các menu khác dùng khung chuyển động JPEG từ server. Thanh HUD và thông báo là các lớp board chồng lên video. Ở chế độ nhạc, board tự vẽ đồng hồ thời gian và thanh tiến trình.
-- **Khóa bảo mật**: board xác thực với server bằng `AUTH_KEY`, giá trị này phải giống hệt nhau trong `server.py` và file `.ino` (mục 4).
+- **Giao diện** được vẽ trên server. Màn hình gửi dạng RLE 16-bit không mất dữ liệu (dùng JPEG nếu quá lớn). Với các menu, server chỉ gửi cả danh sách một lần rồi board tự cuộn; danh sách quá lớn thì server vẽ thay. Thanh HUD và thông báo là các lớp board chồng lên video. Ở chế độ nhạc, board tự vẽ đồng hồ thời gian và thanh tiến trình.
+- **Khóa bảo mật**: board xác thực với server bằng `AUTH_KEY`, giá trị này phải giống hệt nhau trong `server.py` và `src/main.cpp` (mục 4).
 - Board gửi ngược về server: phím bấm, vị trí phát, điện áp pin và cường độ WiFi.
 
 ## 1. Yêu cầu
@@ -549,7 +540,7 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 | Module khuếch đại I2S + loa | Ví dụ MAX98357A |
 | Cáp USB-C truyền dữ liệu | Cáp chỉ sạc sẽ không nạp được code |
 
-**Phần mềm:** Python 3.10 trở lên, ffmpeg, deno, Arduino IDE. Đã kiểm thử trên Windows 10/11; macOS và Linux cũng nên chạy được.
+**Phần mềm:** Python 3.10 trở lên, ffmpeg, deno, VS Code cài tiện ích PlatformIO. Đã kiểm thử trên Windows 10/11; macOS và Linux cũng nên chạy được.
 
 **Mạng:** PC và board phải cùng **mạng nội bộ**, board cần WiFi **2.4 GHz**. PC cần có internet. (Không cùng mạng? Xem mục 11.)
 
@@ -611,7 +602,11 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Chạy server
 
-**Khóa bảo mật:** gần đầu `server.py` có dòng `AUTH_KEY = "..."`, file `.ino` cũng có dòng giống vậy. Hai giá trị **phải giống nhau**, nếu không board sẽ không kết nối được. **Trong code đã có sẵn `AUTH_KEY` hợp lệ, không khuyến khích sửa khóa này.**
+**Khóa bảo mật:** dòng `AUTH_KEY = "..."` ở đầu `server.py` và đầu `src/main.cpp` phải **giống hệt nhau**. Khóa trong repo này là công khai, nên **hãy thay bằng khóa của riêng bạn** (tối đa 62 ký tự) ở cả hai file. Cách tạo khóa:
+
+```
+python -c "import secrets; print(secrets.token_hex(24))"
+```
 
 Đặt `server.py` vào một thư mục (ví dụ `C:\Main`), mở cửa sổ lệnh tại đó và chạy:
 
@@ -641,28 +636,12 @@ Giữ cửa sổ này mở trong khi dùng thiết bị.
 
 ## 5. Nạp code cho board
 
-**Thư viện**
+1. Cài [VS Code](https://code.visualstudio.com/), rồi cài tiện ích **PlatformIO IDE**.
+2. Clone hoặc tải repo này về và mở thư mục chứa `platformio.ini`.
+3. Đặt `AUTH_KEY` của bạn trong `src/main.cpp` (mục 4).
+4. Cắm board, bấm **Upload** (→) trên thanh PlatformIO, hoặc chạy `pio run -t upload`.
 
-1. Cài Arduino IDE 2.x.
-2. **File → Preferences → Additional boards manager URLs:** `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-3. **Boards Manager:** cài **esp32** của Espressif, bản **3.x** (bản 2.x không biên dịch được).
-4. **Library Manager:** cài **LovyanGFX**, **JPEGDEC** (Larry Bank), **WiFiManager** (tzapu).
-
-**Trước khi nạp:** giữ nguyên `AUTH_KEY` ở đầu file `.ino` (đã khớp với `server.py`).
-
-**Menu Tools**
-
-| Cài đặt | Giá trị |
-|---|---|
-| Board | ESP32S3 Dev Module |
-| USB CDC On Boot | Enabled |
-| Flash Size | 16MB |
-| Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
-| **PSRAM** | **OPI PSRAM** (bắt buộc) |
-| Flash Mode | QIO 80MHz |
-| CPU Frequency | 240MHz |
-
-**Nạp:** mở file `.ino`, chọn cổng, bấm **Upload**. Nếu lỗi, giữ **BOOT**, cắm lại USB, thả ra rồi nạp lại.
+Cấu hình board và thư viện (LovyanGFX, JPEGDEC, WiFiManager) đã khai báo trong `platformio.ini` và được tải tự động. Lần build đầu lâu hơn hẳn các lần sau. Nếu nạp lỗi, giữ **BOOT**, cắm lại USB, thả ra rồi nạp lại.
 
 ## 6. Cài WiFi lần đầu
 
@@ -812,7 +791,7 @@ Luồng bị ngắt sẽ được nối lại tối đa 3 lần.
 | Nhóm | Mục | Giá trị (mặc định in đậm) |
 |---|---|---|
 | Phát | Chế độ phát | **Video**, Nhạc |
-| | Chất lượng video | Thấp, **Trung bình**, Cao (chất lượng JPEG) |
+| | Chất lượng video | Thấp (8 fps), **Trung bình** (16 fps), Cao (24 fps) |
 | | Bước tua | **10**, 15, 30, 60 giây |
 | | Tự phát video kế | **Bật**, Tắt |
 | | Phát bài liên quan | **Bật**, Tắt |
@@ -845,16 +824,16 @@ Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ
 |---|---|
 | **"Khong thay server"** | Chạy `server.py`; dùng cùng mạng (WiFi khách thường chặn thiết bị); kiểm tra firewall |
 | "Khong thay server (IP nhap tay)" | IP nhập tay sai hoặc đã đổi. Vào cài WiFi và xóa **IP server** |
-| Server đang chạy nhưng board không bao giờ kết nối | `AUTH_KEY` trong `server.py` và `.ino` khác nhau. Sửa cho giống rồi nạp lại |
+| Server đang chạy nhưng board không bao giờ kết nối | `AUTH_KEY` trong `server.py` và `src/main.cpp` khác nhau. Sửa cho giống rồi nạp lại |
 | **"Mat ket noi server"** | Chạy lại `server.py`; board tự kết nối |
 | **"Khong noi duoc Cloudflare"** | Kiểm tra địa chỉ `wss://` (link tunnel đã đổi? `cloudflared` còn chạy không?). Xem mục 11 |
 | "Chua lay duoc gio (NTP bi chan?)" | Board cần lấy giờ internet để kiểm tra chứng chỉ TLS. Cho phép NTP (UDP 123) trên mạng |
-| "Thieu goi chung chi TLS" | Firmware biên dịch thiếu gói chứng chỉ. Dùng esp32 core 3.x và biên dịch lại |
+| "Thieu goi chung chi TLS" | Firmware biên dịch thiếu gói chứng chỉ. Biên dịch bằng đúng `platform` trong `platformio.ini` |
 | **"Không phát được"** hoặc YouTube đòi đăng nhập | Cập nhật: `pip install -U "yt-dlp[default]"`; sau đó xem mục 10 |
 | **"Không nghe được đài này"** | Sửa link trong `RADIO_data.json` |
 | Có hình, không có tiếng | Kiểm tra dây I2S; bấm BACK để tăng âm lượng |
 | Hình hoặc tiếng bị giật | Đưa board gần router, chọn chất lượng Thấp |
-| Màn hình đen hoặc `[FAIL] Memory` | Chọn **OPI PSRAM** rồi nạp lại |
+| Màn hình đen hoặc `[FAIL] Memory` | Giữ nguyên các dòng PSRAM trong `platformio.ini` và kiểm tra board có OPI PSRAM |
 | Xoay bị ngược chiều | Đổi dây CLK và DT |
 | Một nấc xoay nhảy hai mục | Đổi `#define ENC_STEPS 2` thành `4` rồi nạp lại |
 | Thời tiết, tin, tỷ giá trống | Kiểm tra internet của PC |
@@ -894,7 +873,7 @@ cloudflared tunnel --url http://localhost:8080
 
 Cần biết:
 - Board kiểm tra chứng chỉ TLS của Cloudflare, nên khi kết nối phải lấy được giờ chính xác từ internet (NTP).
-- Hình, tiếng và giao diện đều đi chung một kết nối TCP, nên nhạy với mạng yếu hơn chế độ UDP nội bộ. Nếu bị giật, hãy chọn chất lượng **Thấp**.
+- Mọi dữ liệu đều đi qua TCP, nên nhạy với mạng yếu hơn chế độ UDP nội bộ. Nếu bị giật, hãy chọn chất lượng **Thấp**.
 - Tunnel nhanh miễn phí sẽ có **địa chỉ mới mỗi lần** `cloudflared` chạy lại, bạn phải cập nhật lại **IP server** trên board. Tunnel đặt tên trên tên miền riêng thì giữ địa chỉ cố định.
 - **Bảo mật:** trang web lúc này truy cập được từ internet. Hãy để PIN **bật**, dùng PIN **Ngẫu nhiên** hoặc PIN riêng (4 số tự nó khá yếu). Nhớ tuyên bố miễn trừ: không phát sóng lại nội dung công khai.
 
@@ -902,14 +881,17 @@ Cần biết:
 
 | Cổng | Giao thức | Mục đích |
 |---|---|---|
-| 8080 | TCP | Trang web, kênh board (`/stream`: giao diện, tiếng, điều khiển) và kênh WebSocket cho tunnel (`/ws`) |
+| 8080 | TCP | Trang web, kênh board (`/stream`: giao diện, tiếng, điều khiển) và các kênh WebSocket cho tunnel (`/ws`, `/wsv`, `/wsa`) |
 | 8081 | UDP | Beacon để board tự tìm server |
 | 8082 | UDP | Hình (chế độ mạng nội bộ) |
 
 Dịch vụ bên ngoài: YouTube (kèm máy chủ ảnh thu nhỏ và gợi ý tìm kiếm), SponsorBlock, Open-Meteo, Tuổi Trẻ (dự phòng Thanh Niên, Dân trí), vang.today, Vietcombank.
 
 ```
-Thư mục server
+Thư mục dự án
+├── platformio.ini
+├── default_16MB.csv
+├── src/main.cpp
 ├── server.py
 ├── cookies.txt          (tùy chọn)
 ├── run.bat              (tùy chọn)
