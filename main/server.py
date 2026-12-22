@@ -139,6 +139,7 @@ ANIM_Q = 85
 MUSIC_SPLIT = 98
 PIN_TRIES = 5
 PIN_LOCK = 300
+PIN_TRIES_ALL = 30
 VIZ_BARS = 32
 
 BG, PANEL, SEL, LINE = (10, 12, 19), (21, 25, 38), (34, 42, 68), (40, 48, 72)
@@ -2832,6 +2833,11 @@ class Display:
             return
         with self.cond:
             self.q.append(("T", msg))
+            while sum(1 for x in self.q if x[0] == "T") > VQ_MAX:
+                for i, x in enumerate(self.q):
+                    if x[0] == "T":
+                        del self.q[i]
+                        break
             self.cond.notify_all()
 
     def set_layer(self, lid, payload):
@@ -2946,6 +2952,7 @@ class App:
         self.powered_off = False
         self.segments, self.seg_done, self.seg_vid = [], set(), None
         self.pin_fails = {}
+        self.pin_all = (0, 0.0)
         self.anim_gen, self.anim_menu, self.anim_at = 0, None, None
         self.anim_from, self.anim_t0 = None, 0.0
         self.anim_ev = threading.Event()
@@ -3433,12 +3440,16 @@ class App:
             count, since = self.pin_fails.get(ip, (0, now))
             if now - since > PIN_LOCK:
                 count, since = 0, now
-            if count >= PIN_TRIES:
+            total, t0 = self.pin_all
+            if now - t0 > PIN_LOCK:
+                total, t0 = 0, now
+            if count >= PIN_TRIES or total >= PIN_TRIES_ALL:
                 return "locked"
             if secrets.compare_digest(pin.encode(), str(self.store.d["pin"]).encode()):
                 self.pin_fails.pop(ip, None)
                 return "ok"
             self.pin_fails[ip] = (count + 1, since)
+            self.pin_all = (total + 1, t0)
             return "wrong"
 
     def _load_segments(self, vid):
@@ -5307,7 +5318,7 @@ class App:
                     except Exception:
                         pass
                 if len(jpg) <= tmax:
-                    if self.disp.tcp_video:
+                    if self.disp.tcp_video or not UDP.addr:
                         self.disp.video(ms, pts, jpg)
                     else:
                         UDP.video(ms, pts, jpg)
@@ -6083,6 +6094,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, (48 if ws else 32) * 1024)
+            conn.settimeout(15)
         except OSError:
             return
 
