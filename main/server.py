@@ -99,13 +99,14 @@ AUDIO_DIRECT_TIMEOUT = 8.0
 AUDIO_PIPE_TIMEOUT = 40.0
 SEND_MAX = 16 * 1024
 MAX_TFRAME = 60000
+VQ_MAX = 96
 SEEK_DEBOUNCE = 0.45
 QUICK_TOPICS = ["nhạc trẻ", "lofi chill", "tin tức hôm nay", "bóng đá", "game", "nấu ăn",
                 "phim hoạt hình", "thú cưng", "du lịch Việt Nam", "khoa học"]
 DATA_FILE = Path(__file__).with_name("ESP32S3_data.json")
 COOKIES_FILE = Path(__file__).with_name("cookies.txt")
 COOKIES_BROWSER = ""
-PRESETS = [("Thấp", 480, 24, 7), ("Trung bình", 480, 24, 5), ("Cao", 480, 24, 3)]
+PRESETS = [("Thấp", 480, 8, 7), ("Trung bình", 480, 16, 5), ("Cao", 480, 24, 3)]
 KEYMAP = {"n": "d", "p": "u", "N": "r", "P": "l"}
 MAX_FAILS = 3
 RESUME_MIN_DUR = 300
@@ -381,7 +382,7 @@ def pick_fps(src, cap):
         return cap
     while f > cap * 1.6:
         f /= 2
-    return max(10, min(cap, int(round(f))))
+    return max(min(10, cap), min(cap, int(round(f))))
 
 
 def fmt_time(s):
@@ -1156,6 +1157,42 @@ def render_videos(m, toast="", pos=None):
     return img
 
 
+VROW = 34
+
+
+def draw_vrow(cv, e, y):
+    """Một dòng video (ảnh nhỏ + tiêu đề + phụ đề); dùng cho menu native trên ESP."""
+    f1, f2 = font(13), font(11)
+    th = get_thumb(e.vid)
+    tx, ty = 12, y + 1
+    if th:
+        cv.paste(th[1], (tx, ty), TMASK)
+    else:
+        cv.rr((tx, ty, tx + 55, ty + 31), 5, fill=PANEL)
+    dur = (e.item or {}).get("dur") or 0
+    if dur:
+        fb, t = font(9, True), fmt_time(dur)
+        w = tw(t, fb)
+        cv.rect((tx + 53 - w - 4, ty + 20, tx + 53, ty + 29), (0, 0, 0, 0))
+        cv.text((tx + 53 - w - 2, ty + 19), t, fb, WHITE)
+    if e.playing:
+        cv.rect((tx + 2, ty + 2, tx + 15, ty + 15), ACC)
+        cv.q.append(lambda d, i, px=tx, py=ty: d.polygon(
+            [(px + 6, py + 5), (px + 6, py + 12), (px + 12, py + 8.5)], fill=WHITE))
+    x = 76
+    right = W - 14 - (14 if e.fav else 0)
+    cv.text((x, y + 2), fit(e.label, f1, right - x), f1, WHITE)
+    cv.text((x, y + 18), fit(e.sub, f2, W - 14 - x), f2, ACC if e.playing else DIM)
+    if e.fav:
+        star(cv, W - 20, y + 10, 5.5, GOLD)
+
+
+def vrow_extra(m, e):
+    if m.kind != "video":
+        return ()
+    return (e.playing, (e.item or {}).get("dur") or 0, bool(THUMBS.get(e.vid)))
+
+
 def grid_cell(i, n, cols=4):
     return i % cols, 1
 
@@ -1261,14 +1298,15 @@ def render_power(m, toast=""):
     return cv.done()
 
 
-def render_power_off(phase=0.0):
+def render_power_off(phase=0.0, arc=True):
     cv = Canvas()
     cx, cy = W / 2, 62
     box = (cx - 32, cy - 32, cx + 32, cy + 32)
     cv.ell(box, fill=PANEL)
     cv.ell(box, outline=LINE, width=3)
     a = -90 + phase * 360
-    cv.bd.arc((box[0] * 2, box[1] * 2, box[2] * 2, box[3] * 2), a, a + 240, fill=ACC, width=6)
+    if arc:
+        cv.bd.arc((box[0] * 2, box[1] * 2, box[2] * 2, box[3] * 2), a, a + 240, fill=ACC, width=6)
     power_glyph(cv, cx, cy + 1, 13, WHITE, 3)
     f1, f2 = font(17, True), font(12)
     t1, t2 = "Đang tắt thiết bị…", "Bấm núm để bật lại"
@@ -1279,7 +1317,7 @@ def render_power_off(phase=0.0):
 
 NAT_MAX_H = 720
 NAT_MAX_ITEMS = 64
-NAT_MAX_BYTES = 150000
+NAT_MAX_BYTES = 230000
 
 
 def rle_img(img):
@@ -1300,6 +1338,15 @@ def native_layout(m):
         track = 136
         thumb = max(12, track * 2 // rows) if rows > 2 else 0
         bar_x, bar_w, max_scroll = W - 3, 2, max(0, rows - 2) * 70
+    elif m.kind == "video":
+        n = len(m.entries)
+        content_h, view_h, view = n * VROW, 4 * VROW, 4 * VROW
+        for i in range(n):
+            scroll = max(0, min(i * VROW - 2 * VROW, content_h - view))
+            items.append((4, i * VROW, W - 12, VROW - 1, scroll))
+        track = view
+        thumb = max(10, track * 4 // n) if n > 4 else 0
+        bar_x, bar_w, max_scroll = W - 5, 3, max(0, content_h - view)
     else:
         hs = [LIST_HEAD if e.head else LIST_ROW for e in m.entries]
         offs = [0]
@@ -1325,18 +1372,25 @@ def native_content(m, anim):
     if not items or len(items) > NAT_MAX_ITEMS or content_h > NAT_MAX_H:
         return None
     grid = m.kind == "grid"
+    video = m.kind == "video"
     imgs = []
     for sel in (False, True):
+        if video and sel:
+            imgs.append(imgs[0])
+            continue
         cv = Canvas(W, content_h)
         if grid:
             for i, e in enumerate(m.entries):
                 x, y = items[i][0], items[i][1]
                 cv.rr((x, y, x + 74, y + 65), 11, fill=PANEL)
                 draw_cell(cv, e, x, y, sel)
+        elif video:
+            for i, e in enumerate(m.entries):
+                draw_vrow(cv, e, i * VROW)
         else:
             y = 0
-            for e in m.entries:
-                draw_row(cv, e, y, sel)
+            for i, e in enumerate(m.entries):
+                draw_row(cv, e, y, sel, sel and m.editing and i == m.idx)
                 y += LIST_HEAD if e.head else LIST_ROW
         imgs.append(np.ascontiguousarray(to565(cv.done())).ravel())
     imgs = [rle16(imgs[0]), rle16(imgs[0] ^ imgs[1])]
@@ -1354,8 +1408,26 @@ def native_state(m, ack):
         header(cv, m.title, "", logo=True)
     else:
         n = len(m.entries)
-        header(cv, m.title, f"{m.idx + 1}/{n}" if n else "", chev=m.chev)
-    return struct.pack(">HH", ack, native_index(m)) + rle_img(cv.done())
+        right = "Xoay để đổi · OK xong" if m.editing else f"{m.idx + 1}/{n}" if n else ""
+        header(cv, m.title, right, chev=m.chev)
+    idx = native_index(m) | (0x8000 if m.editing and m.kind != "grid" else 0)
+    return struct.pack(">HH", ack, idx) + rle_img(cv.done())
+
+
+def native_row_patch(m, i):
+    video = m.kind == "video"
+    hs = [VROW if video else (LIST_HEAD if e.head else LIST_ROW) for e in m.entries]
+    y, h = sum(hs[:i]), hs[i]
+    imgs = []
+    for sel in (False, True):
+        cv = Canvas(W, h)
+        if video:
+            draw_vrow(cv, m.entries[i], 0)
+        else:
+            draw_row(cv, m.entries[i], 0, sel, sel and m.editing and i == m.idx)
+        imgs.append(np.ascontiguousarray(to565(cv.done())).ravel())
+    a, b = rle16(imgs[0]), rle16(imgs[0] ^ imgs[1])
+    return struct.pack(">HHI", y, h, len(a)) + a + b
 
 
 def digit_atlas():
@@ -1414,6 +1486,74 @@ def render_keyboard(kb):
         cv.text((x + (fw - tw(label, ff)) / 2, y + 1), label, ff, WHITE)
     return cv.done()
 
+KB_TOP_H, KB_SUG_Y, KB_SUG_H, KB_KEYS_Y = 48, 48, 21, 69
+KB_KEYS_H = H - KB_KEYS_Y
+
+
+def kb_top_img(kb):
+    cv = Canvas(W, KB_TOP_H)
+    header(cv, kb.title, "", chev=True)
+    cv.rr((6, 28, W - 6, 46), 6, fill=PANEL, outline=LINE)
+    f, txt = font(13), kb.text
+    while txt and tw(txt, f) > W - 36:
+        txt = txt[1:]
+    cv.text((14, 29), txt, f, WHITE)
+    cx = 15 + tw(txt, f)
+    cv.line([(cx, 31), (cx, 43)], ACC, 2)
+    fk, keys = font(10), "Back: xóa · Home: cách · giữ núm: tìm"
+    if cx + 8 < W - 12 - tw(keys, fk):
+        cv.text((W - 12 - tw(keys, fk), 31), keys, fk, DIM)
+    return cv.done()
+
+
+def kb_keys_img(kb, sel_all):
+    cv = Canvas(W, KB_KEYS_H)
+    nrows, kw, kh = len(kb.ROWS), W / 10, 20
+    fk = font(13, True)
+    for r, row in enumerate(kb.ROWS):
+        for c, ch in enumerate(row):
+            x, y = c * kw, r * kh
+            cv.rr((x + 2, y + 1, x + kw - 2, y + kh - 2), 5, fill=ACC if sel_all else SEL)
+            cv.text((x + (kw - tw(ch, fk)) / 2, y + 1), ch, fk, WHITE)
+    fw, y, ff = W / 4, nrows * kh + 1, font(12, True)
+    for c, (label, _) in enumerate(kb.FUNC):
+        x = c * fw
+        cv.rr((x + 2, y, x + fw - 2, y + 18), 5, fill=ACC if sel_all else PANEL)
+        cv.text((x + (fw - tw(label, ff)) / 2, y + 1), label, ff, WHITE)
+    return cv.done()
+
+
+def kb_sug_img(kb, sel_all):
+    cv = Canvas(W, KB_SUG_H)
+    fs, sw = font(11), (W - 8) / SUGGEST_N
+    for c, s in enumerate(kb.sug):
+        x = 4 + c * sw
+        cv.rr((x + 1, 1, x + sw - 2, 18), 8, fill=ACC if sel_all else PANEL, outline=LINE)
+        label = fit(s, fs, sw - 12)
+        cv.text((x + (sw - tw(label, fs)) / 2, 2), label, fs, WHITE if sel_all else (205, 211, 226))
+    return cv.done()
+
+
+def _px(img):
+    return np.ascontiguousarray(to565(img)).ravel()
+
+
+def kb_content(kb):
+    a, b = _px(kb_keys_img(kb, False)), _px(kb_keys_img(kb, True))
+    ra, rb = rle16(a), rle16(a ^ b)
+    return struct.pack(">BBBI", len(kb.ROWS), 10, len(kb.FUNC), len(ra)) + ra + rb
+
+
+def kb_sug_msg(kb):
+    a, b = _px(kb_sug_img(kb, False)), _px(kb_sug_img(kb, True))
+    ra, rb = rle16(a), rle16(a ^ b)
+    return struct.pack(">BI", len(kb.sug), len(ra)) + ra + rb
+
+
+def kb_state(kb, ack):
+    top = rle_img(kb_top_img(kb))
+    return struct.pack(">HBBI", ack, kb.r, kb.c, len(top)) + top
+
 
 def render_web(url, pin):
     cv = Canvas()
@@ -1435,7 +1575,7 @@ def render_web(url, pin):
     maxw = W - x - 8
     cv.text((x, 24), fit("Quét để mở" if qrcode else "Điều khiển web", f1, maxw), f1, WHITE)
     y = 52
-    for part in (url.replace("http://", ""), f"Mã PIN: {pin}" if pin else ""):
+    for part in (url.replace("https://", "").replace("http://", ""), f"Mã PIN: {pin}" if pin else ""):
         if part:
             cv.text((x, y), fit(part, f2, maxw), f2, (220, 225, 238))
             y += 20
@@ -1545,7 +1685,10 @@ def mix(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def render_searching(title, phase=0.0):
+SK_ROWS = ((190, 110), (160, 90), (200, 120))
+
+
+def render_searching(title, phase=0.0, rects=True):
     cv = Canvas()
     cv.rr((0, 0, W, 26), 0, fill=PANEL)
     cv.rr((0, 26, W, 26), 0, fill=LINE)
@@ -1553,7 +1696,7 @@ def render_searching(title, phase=0.0):
     icon(cv, "search", 16, 12, ACC)
     f = font(13, True)
     cv.text((30, 4), fit(title, f, sl - 40), f, WHITE)
-    for i, (w1, w2) in enumerate(((190, 110), (160, 90), (200, 120))):
+    for i, (w1, w2) in enumerate(SK_ROWS if rects else ()):
         y = 36 + i * 38
         t = 0.5 + 0.5 * math.sin(phase * 2 * math.pi - i * 0.9)
         c, l = mix(SK_A, SK_B, t), mix(SK_LA, SK_LB, t)
@@ -1564,6 +1707,47 @@ def render_searching(title, phase=0.0):
     hint = "Bấm núm để hủy"
     cv.text(((W - tw(hint, f3)) / 2, H - 20), hint, f3, DIM)
     return cv.done()
+
+
+def _shape(kind, r, x, y, w, h, ca, cb, off=0):
+    return struct.pack(">BBhhhhBBBBBBh", kind, r, x, y, w, h, *ca, *cb, off)
+
+
+def pack_anim_frame(img, shapes, period_ms):
+    """Khung tĩnh + danh sách hình để ESP tự chạy animation (kind 's')."""
+    return b"s", struct.pack(">BH", len(shapes), period_ms) + b"".join(shapes) + rle_img(img)
+
+
+def pack_skeleton(title):
+    shapes = []
+    for i, (w1, w2) in enumerate(SK_ROWS):
+        y, off = 36 + i * 38, int(-i * 900)
+        shapes.append(_shape(0, 5, 12, y, 56, 32, SK_A, SK_B, off))
+        shapes.append(_shape(0, 4, 78, y + 3, w1 + 1, 9, SK_A, SK_B, off))
+        shapes.append(_shape(0, 3, 78, y + 19, w2 + 1, 7, SK_LA, SK_LB, off))
+    return pack_anim_frame(render_searching(title, 0.0, rects=False), shapes, 1200)
+
+
+def pack_power_off():
+    spin = _shape(1, 32, W // 2, 62, 3, 240, ACC, ACC)
+    return pack_anim_frame(render_power_off(0.0, arc=False), [spin], 1000)
+
+
+def toast_overlay(text):
+    """Viên toast gửi riêng cho ESP; màu KEY (255,0,255) = trong suốt."""
+    f = font(13, True)
+    text = fit(text, f, W - 60)
+    w, h = int(tw(text, f)) + 24, 25
+    pill = Canvas(w, h, (0, 0, 0))
+    pill.rr((0, 0, w - 1, h - 1), 12, fill=(0, 0, 0), outline=ACC)
+    pill.text((12, 3), text, f, WHITE)
+    mask = _round_mask(w, h, 12)
+    img = Image.new("RGB", (w, h), BG)
+    img.paste(pill.done(), (0, 0), mask)
+    arr = np.asarray(img).copy()
+    arr[np.asarray(mask) == 0] = KEY
+    x0 = (W - w) // 2
+    return b"\x01" + struct.pack(">HHHH", x0, H - 32, w, h) + rle_img(Image.fromarray(arr))
 
 
 def render_loading(item, music=False):
@@ -2051,7 +2235,9 @@ class Store:
                     os.fsync(f.fileno())
                 tmp.replace(self.path)
             except (OSError, RuntimeError) as e:
-                print("[store]", clean(e))
+                dbg("[store]", clean(e))
+                if isinstance(e, RuntimeError):
+                    self.save()
 
     def flush(self):
         with self._lock:
@@ -2225,10 +2411,8 @@ class UdpOut:
     def _hello(self):
         while True:
             try:
-                d, a = self.s.recvfrom(64)
-                if d[:1] == b"?" and secrets.compare_digest(d[1:], AUTH_KEY.encode()):
-                    if self.addr != a:
-                        print("[udp] ESP32-S3:", a[0], a[1])
+                d, a = self.s.recvfrom(256)
+                if d[:1] == b"?" and secrets.compare_digest(d[1:63], AUTH_KEY[:62].encode()):
                     self.addr = a
             except OSError:
                 time.sleep(0.1)
@@ -2311,7 +2495,7 @@ class AudioPump:
                 try:
                     yt, ff = opener(self.start + sent / self.bps)
                 except Exception as e:
-                    print(f"[audio] nguồn '{name}' lỗi: {clean(e)}")
+                    dbg(f"[audio] nguồn '{name}' lỗi: {clean(e)}")
                     continue
                 procs = [p for p in (yt, ff) if p]
                 with self.plock:
@@ -2333,19 +2517,19 @@ class AudioPump:
                 for t in readers:
                     t.join(0.5)
                 why = next((l for l in reversed(yt_err) if "ERROR" in l), None) or (ff_err[-1] if ff_err else "")
-                print(f"[audio] nguồn '{name}' {'bị đứt giữa chừng' if sent else 'không ra tiếng'}, "
+                dbg(f"[audio] nguồn '{name}' {'bị đứt giữa chừng' if sent else 'không ra tiếng'}, "
                       f"thử nguồn khác. {clean(why)}")
             self.failed = sent == 0
             self.ready.set()
             if not self._wait_gate():
                 return
             if sent == 0:
-                print("[audio] không lấy được tiếng, phát hình không tiếng")
+                dbg("[audio] không lấy được tiếng, phát hình không tiếng")
                 app.disp.ctrl(b"X", struct.pack(">H", self.sess))
             else:
-                app.disp.ctrl(b"Y", struct.pack(">H", self.sess))
+                app.disp.audio_end(self.sess)
         except Exception as e:
-            print("[audio]", clean(e))
+            dbg("[audio]", clean(e))
         finally:
             self.ready.set()
             self.done.set()
@@ -2357,7 +2541,7 @@ class AudioPump:
 
         def watchdog():
             if not seen[0]:
-                print(f"[audio] {timeout:.0f}s chưa có dữ liệu tiếng")
+                dbg(f"[audio] {timeout:.0f}s chưa có dữ liệu tiếng")
                 kill_all([ff])
 
         wd = threading.Timer(timeout, watchdog)
@@ -2418,7 +2602,7 @@ def drain(proc, tag, lines):
     for raw in proc.stderr:
         line = raw.decode("utf-8", "replace").strip()
         if line:
-            print(f"[{tag}]", line)
+            dbg(f"[{tag}]", line)
             lines.append(line)
 
 
@@ -2558,7 +2742,16 @@ class Display:
         self.night = False
         self.off = False
         self.native = False
+        self.anim = False
         self.tcp_video = False
+        self.vcond = threading.Condition()
+        self.vq = deque()
+        self.vlink = 0
+        self.vlink_id = 0
+        self.acond = threading.Condition()
+        self.aq = deque()
+        self.alink = 0
+        self.alink_id = 0
 
     def push(self, kind, data):
         with self.cond:
@@ -2583,8 +2776,32 @@ class Display:
             self.q.append(("C", frame_msg(tag, payload)))
             self.cond.notify_all()
 
+    def audio_end(self, sess):
+        msg = frame_msg(b"Y", struct.pack(">H", sess))
+        if self.alink:
+            with self.acond:
+                self.aq.append(msg)
+                self.acond.notify_all()
+            return
+        if self.vlink:
+            with self.vcond:
+                self.vq.append(msg)
+                self.vcond.notify_all()
+            return
+        self.ctrl(b"Y", struct.pack(">H", sess))
+
     def audio(self, sess, off, data):
         msg = frame_msg(b"A", struct.pack(">HI", sess, off) + data)
+        if self.alink:
+            with self.acond:
+                self.aq.append(msg)
+                self.acond.notify_all()
+            return
+        if self.vlink:
+            with self.vcond:
+                self.vq.append(msg)
+                self.vcond.notify_all()
+            return
         with self.cond:
             self.q.append(("A", msg))
             self.cond.notify_all()
@@ -2593,12 +2810,26 @@ class Display:
         with self.cond:
             if self.tcp_video:
                 self.q = deque(x for x in self.q if x[0] not in ("T", "A"))
+            with self.vcond:
+                self.vq.clear()
+            with self.acond:
+                self.aq.clear()
             flags = (1 if audio else 0) | (2 if active else 0) | (4 if video else 0)
             self.q.append(("C", frame_msg(b"R", struct.pack(">HBI", sess, flags, rate))))
             self.cond.notify_all()
 
     def video(self, sess, pts, jpg):
         msg = frame_msg(b"T", struct.pack(">HI", sess, pts) + jpg)
+        if self.vlink:
+            with self.vcond:
+                self.vq.append(msg)
+                while sum(1 for m in self.vq if m[:1] == b"T") > VQ_MAX:
+                    for i, m in enumerate(self.vq):
+                        if m[:1] == b"T":
+                            del self.vq[i]
+                            break
+                self.vcond.notify_all()
+            return
         with self.cond:
             self.q.append(("T", msg))
             self.cond.notify_all()
@@ -2690,6 +2921,7 @@ class App:
         self.pc_stats, self.pc_hist, self.pc_net = None, deque(maxlen=60), None
         self.sug_cache = {}
         self.web_url = ""
+        self.lan_url = ""
         self.thumb_pending = False
         self.rcache = {}
         self.pf_timer = None
@@ -2717,7 +2949,9 @@ class App:
         self.anim_gen, self.anim_menu, self.anim_at = 0, None, None
         self.anim_from, self.anim_t0 = None, 0.0
         self.anim_ev = threading.Event()
-        self.native_sig = None
+        self.native_sig, self.native_rows = None, None
+        self.ov_cache = (None, None)
+        self.kbd_sig, self.kbd_sug = None, None
         self.key_count = 0
         threading.Thread(target=self._anim_loop, daemon=True).start()
         if not self.store.d.get("pin") or not self.store.d.get("token"):
@@ -2755,18 +2989,50 @@ class App:
         return res
 
     def _native_ok(self, m):
-        return (self.disp.native and self.view == "menu" and not m.editing and not self._toast_now()
-                and (m is self.stack[0] or m.title == "Cài đặt"))
+        # Mọi menu danh sách / lưới / video đều chạy native trên ESP (nếu vừa bộ nhớ),
+        # nếu không vừa thì tự quay về cách cũ (server vẽ + gửi JPEG).
+        if not self.disp.native or m.kind == "power" or not m.entries:
+            return False
+        if self._toast_now() and not self.disp.anim:
+            return False
+        if self.view == "menu":
+            return m is self.stack[-1]
+        return self.view == "pmenu" and m is self.pm
+
+    def _overlay_payload(self):
+        text = self._toast_now()
+        if text != self.ov_cache[0]:
+            self.ov_cache = (text, toast_overlay(text) if text else b"\x00")
+        return self.ov_cache[1]
+
+    def _publish_searching(self, title):
+        if self.disp.anim:
+            self.disp.push(*pack_skeleton(title))
+        else:
+            self._publish(render_searching(title))
 
     def _publish_native(self, m):
         anim = bool(self.store.d.get("anim", True))
-        sig = (m.title, m.kind, anim, tuple((e.label, e.sub, e.fav, e.icon, e.head) for e in m.entries))
-        if sig != self.native_sig:
+        shape = (m.title, m.kind, anim, tuple((e.head, bool(e.adj), e.label if e.head else None) for e in m.entries))
+        edit_i = m.idx if m.editing else -1
+        rows = [(e.label, e.sub, e.fav, e.icon, bool(e.adj), i == edit_i) + vrow_extra(m, e)
+                for i, e in enumerate(m.entries)]
+        patches = None
+        if shape == self.native_sig and self.native_rows is not None and m.kind != "grid":
+            patches = [i for i, (a, b) in enumerate(zip(rows, self.native_rows)) if a != b and not m.entries[i].head]
+            if len(patches) > 6:
+                patches = None
+        if patches is None and (shape != self.native_sig or self.native_rows != rows):
             content = native_content(m, anim)
             if content is None:
                 return False
             self.disp.ctrl_latest(b"N", content)
-            self.native_sig = sig
+        elif patches:
+            for i in patches:
+                self.disp.ctrl(b"J", native_row_patch(m, i))
+        self.native_sig, self.native_rows = shape, rows
+        if self.disp.anim:
+            self.disp.ctrl_latest(b"O", self._overlay_payload())
         self.disp.push(b"n", native_state(m, self.key_count))
         return True
 
@@ -2789,7 +3055,7 @@ class App:
             self.pm.refresh()
             self._publish_menu(self.pm)
         elif self.view == "kbd" and self.kb:
-            self._publish(render_keyboard(self.kb))
+            self._publish_kbd()
         elif self.view == "clock":
             self.clock_sig = None
             self._clock_refresh()
@@ -3007,7 +3273,7 @@ class App:
             else:
                 resolve_stream(nxt["id"], self.preset()[1])
         except Exception as e:
-            print("[prefetch]", clean(e))
+            dbg("[prefetch]", clean(e))
 
     def _tick_loop(self):
         while True:
@@ -3015,7 +3281,7 @@ class App:
             try:
                 self._tick()
             except Exception as e:
-                print("[tick]", clean(e))
+                dbg("[tick]", clean(e))
 
     def _tick(self):
         with self.lock:
@@ -3124,14 +3390,10 @@ class App:
 
     def _serial_adj(self, d):
         on = not self.store.d.get("serial", False)
-        if not on:
-            print("[serial] Đã tắt in nhật ký")
         self.store.d["serial"] = on
         self.store.save()
         SERIAL[0] = on
         self.disp.ctrl_latest(b"D", bytes([1 if on else 0]))
-        if on:
-            print("[serial] Đã bật in nhật ký")
 
     def _pin_adj(self, d):
         s = self.store.d
@@ -3188,7 +3450,7 @@ class App:
             try:
                 found = fetch_segments(vid, SB_MUSIC_CATS if self.music else SB_CATS)
             except Exception as e:
-                print("[sponsor]", clean(e))
+                dbg("[sponsor]", clean(e))
                 return
             if self.seg_vid == vid:
                 self.segments = found
@@ -3240,8 +3502,11 @@ class App:
         with self.lock:
             cur, view, pos = self.cur, self.view, self.pos
             if view == "menu":
-                self.native_sig = None
+                self.native_sig = self.native_rows = None
                 self._show_menu()
+            elif view == "kbd":
+                self.kbd_sig = self.kbd_sug = None
+                self._render_current()
         if not cur:
             return
         if is_radio(cur):
@@ -3349,7 +3614,7 @@ class App:
             try:
                 self._hud_update()
             except Exception as e:
-                print("[hud]", clean(e))
+                dbg("[hud]", clean(e))
             time.sleep(max(0.005, 0.2 - (clock() - began)))
 
     def open(self, menu):
@@ -3532,7 +3797,7 @@ class App:
                 try:
                     more = self._anim_step()
                 except Exception as e:
-                    print("[anim]", clean(e))
+                    dbg("[anim]", clean(e))
                     with self.lock:
                         self.anim_gen += 1
                         self.anim_at = None
@@ -3761,7 +4026,7 @@ class App:
             self.kb.text = self.draft
             self.kb.set_suggestions(self._local_suggest(self.draft))
             self.view = "kbd"
-            self._publish(render_keyboard(self.kb))
+            self._publish_kbd()
 
     def _local_suggest(self, text):
         d = self.store.d
@@ -3787,14 +4052,14 @@ class App:
             try:
                 found = yt_suggest(text)
             except Exception as e:
-                print("[suggest]", clean(e))
+                dbg("[suggest]", clean(e))
                 return
             with self.lock:
                 if found:
                     cache_put(self.sug_cache, text, found, 60)
                 if found and self.kb is kb and self.view == "kbd" and kb.text == text:
                     kb.set_suggestions(found)
-                    self._publish(render_keyboard(kb))
+                    self._publish_kbd()
         self.sug_timer = threading.Timer(0.35, work)
         self.sug_timer.daemon = True
         self.sug_timer.start()
@@ -3808,13 +4073,14 @@ class App:
             kb.move(-1 if k == "l" else 1, 0)
         elif k == "k":
             act = kb.press()
-            if act == "OK":
-                return self._kbd_submit()
+            if act == "OK" and self._kbd_submit():
+                return
             if act == "ESC":
                 self.draft = ""
                 return self._kbd_close()
         elif k == "K":
-            return self._kbd_submit()
+            if self._kbd_submit():
+                return
         elif k == "B":
             if not kb.text:
                 self.draft = ""
@@ -3833,7 +4099,7 @@ class App:
             kb.add(" ")
         if kb.text != before:
             self._suggest()
-        self._publish(render_keyboard(kb))
+        self._publish_kbd()
 
     def _kbd_close(self):
         self.kb, self.view = None, "menu"
@@ -3842,11 +4108,29 @@ class App:
     def _kbd_submit(self):
         q = self.kb.text.strip()
         if not q:
-            return
+            return False
         self.kb = None
         self.draft = ""
         self.kbd_sent_at = clock()
         self.search_async(q)
+        return True
+
+    def _publish_kbd(self):
+        kb = self.kb
+        if not kb:
+            return
+        if not self.disp.native:
+            self._publish(render_keyboard(kb))
+            return
+        sig = (kb.title, tuple(kb.FUNC), len(kb.ROWS))
+        if sig != self.kbd_sig:
+            self.disp.ctrl_latest(b"K", kb_content(kb))
+            self.kbd_sig, self.kbd_sug = sig, None
+        sug = tuple(kb.sug)
+        if sug != self.kbd_sug:
+            self.disp.ctrl_latest(b"j", kb_sug_msg(kb))
+            self.kbd_sug = sug
+        self.disp.push(b"k", kb_state(kb, self.key_count))
 
     def video_entries(self, items, mode="list"):
         out = []
@@ -4155,7 +4439,10 @@ class App:
             self.powered_off = True
             self.view = "msg"
             self.msg_fn = None
-            self._publish(render_power_off())
+            if self.disp.anim:
+                self.disp.push(*pack_power_off())
+            else:
+                self._publish(render_power_off())
         threading.Thread(target=self._power_off_now, daemon=True).start()
 
     def _power_off_now(self):
@@ -4166,7 +4453,8 @@ class App:
                 if not (self.powered_off and self.view == "msg"):
                     self.powered_off = False
                     return
-                self._publish(render_power_off(((clock() - t0) / 1.0) % 1.0))
+                if not self.disp.anim:
+                    self._publish(render_power_off(((clock() - t0) / 1.0) % 1.0))
         with self.lock:
             if self.powered_off and self.view == "msg":
                 self.disp.ctrl(b"Q", b"\x01")
@@ -4272,7 +4560,7 @@ class App:
     def _about(self):
         p = self.preset()
         mode = "Nhạc (44.1 kHz)" if self.store.d.get("mode") == "music" else "Video"
-        self.show_message("Thông tin", f"Web: {self.web_url.replace('http://', '')}\n"
+        self.show_message("Thông tin", f"Web: {self.web_url.replace('https://', '').replace('http://', '')}\n"
                                        f"Chế độ: {mode}\nChất lượng: {p[0]} · {p[1]}p")
 
     def _pm_entries(self):
@@ -4323,7 +4611,7 @@ class App:
             tok = self.token
             self.view, self.loading_item = "loading", None
             title = f"{head.rstrip('…')}: {text}…"
-            self._publish(render_searching(title))
+            self._publish_searching(title)
         threading.Thread(target=self._skeleton_loop, args=(tok, title), daemon=True).start()
 
         def run():
@@ -4370,7 +4658,7 @@ class App:
             try:
                 return related_videos(x["id"])
             except Exception as e:
-                print("[foryou]", clean(e))
+                dbg("[foryou]", clean(e))
                 return []
         with ThreadPoolExecutor(max_workers=len(seeds)) as ex:
             lists = list(ex.map(one, seeds))
@@ -4448,7 +4736,7 @@ class App:
         try:
             w = fetch_weather(city)
         except Exception as e:
-            print("[weather]", clean(e))
+            dbg("[weather]", clean(e))
             w = None
         with self.lock:
             self.weather_busy = False
@@ -4501,6 +4789,8 @@ class App:
                 self._prefetch(res[0]["id"])
 
     def _skeleton_loop(self, tok, title):
+        if self.disp.anim:
+            return
         t0 = clock()
         while True:
             time.sleep(0.15)
@@ -4519,7 +4809,7 @@ class App:
             tok = self.token
             self.view, self.loading_item = "loading", None
             title = f"Đang tìm: {q}…"
-            self._publish(render_searching(title))
+            self._publish_searching(title)
         threading.Thread(target=self._skeleton_loop, args=(tok, title), daemon=True).start()
 
         def work():
@@ -4674,7 +4964,7 @@ class App:
             try:
                 found = self._fresh_related(item)
             except Exception as e:
-                print("[mix]", clean(e))
+                dbg("[mix]", clean(e))
                 found = []
             with self.lock:
                 if tok != self.token:
@@ -4694,7 +4984,7 @@ class App:
             try:
                 found = self._fresh_related(item)
             except Exception as e:
-                print("[mix]", clean(e))
+                dbg("[mix]", clean(e))
                 found = []
             with self.lock:
                 if gen != self.gen or not self.bg:
@@ -4892,6 +5182,7 @@ class App:
     def _attempt(self, gen, item, start, direct):
         vid = item["id"]
         _, src_h, fps, q = self.preset()
+        tmax = MAX_TFRAME
         aurl = ahdr = None
         try:
             if direct:
@@ -5003,19 +5294,19 @@ class App:
                     if gen != self.gen:
                         return n, ""
                     vt0 = clock()
-                if len(jpg) > MAX_TFRAME:
+                if len(jpg) > tmax:
                     try:
                         im = Image.open(io.BytesIO(jpg))
                         im.load()
                         for qq in (60, 45, 30):
                             b = io.BytesIO()
                             im.save(b, "JPEG", quality=qq)
-                            if b.tell() <= MAX_TFRAME:
+                            if b.tell() <= tmax:
                                 jpg = b.getvalue()
                                 break
                     except Exception:
                         pass
-                if len(jpg) <= MAX_TFRAME:
+                if len(jpg) <= tmax:
                     if self.disp.tcp_video:
                         self.disp.video(ms, pts, jpg)
                     else:
@@ -5053,7 +5344,7 @@ class App:
                 first = resolve_audio(vid)
             except Exception as e:
                 err0 = clean(str(e).replace("ERROR:", ""))
-                print("[music]", err0)
+                dbg("[music]", err0)
             sources = audio_sources(vid, start, MUSIC_RATE, (vid, "a"), lambda: resolve_audio(vid), first)
         dbg("[play]", vid, "nhạc", f"từ {start:.0f}s" if start else "", f"({MUSIC_RATE} Hz)")
         with self.lock:
@@ -5121,7 +5412,7 @@ class App:
                         dur=int(info.get("duration") or 0))
             self.store.add_history(item)
         except Exception as e:
-            print("[meta]", clean(e))
+            dbg("[meta]", clean(e))
 
     def _set_volume(self, v):
         self.disp.set_volume(v)
@@ -5239,7 +5530,7 @@ class App:
             try:
                 title, items = yt_playlist(list_id, vid)
             except Exception as e:
-                print("[playlist]", clean(e))
+                dbg("[playlist]", clean(e))
                 title, items = "", []
             if items:
                 at = next((i for i, x in enumerate(items) if x["id"] == vid), 0)
@@ -5607,7 +5898,7 @@ class Handler(BaseHTTPRequestHandler):
         line = args[0] if args else ""
         if isinstance(line, str) and ("/stream" in line or "/api/" in line or "/login" in line or line.startswith("GET / ")):
             return
-        print("[http]", fmt % args)
+        dbg("[http]", fmt % args)
 
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
         data = body.encode("utf-8")
@@ -5630,6 +5921,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, "forbidden", "text/plain")
                 return
             self.stream(ws=True)
+        elif u.path == "/wsv":
+            if (not stream_allowed(self.headers.get("X-Key", ""))
+                    or "websocket" not in self.headers.get("Upgrade", "").lower()):
+                self._send(403, "forbidden", "text/plain")
+                return
+            self.side_stream("v")
+        elif u.path == "/wsa":
+            if (not stream_allowed(self.headers.get("X-Key", ""))
+                    or "websocket" not in self.headers.get("Upgrade", "").lower()):
+                self._send(403, "forbidden", "text/plain")
+                return
+            self.side_stream("a")
         elif u.path == "/stream":
             if self.headers.get("Host") != "ESP32S3" or not stream_allowed(self.headers.get("X-Key", "")):
                 self._send(403, "forbidden", "text/plain")
@@ -5646,7 +5949,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = app.api(u.path[5:], q)
             except Exception as e:
-                print("[api]", u.path, clean(e))
+                dbg("[api]", u.path, clean(e))
                 data = {"error": clean(e, 200)}
             self._send(200, json.dumps(data, ensure_ascii=False), "application/json; charset=utf-8")
         elif u.path == "/favicon.ico":
@@ -5670,7 +5973,7 @@ class Handler(BaseHTTPRequestHandler):
             with app.lock:
                 app.clock_sig = None
         except Exception as e:
-            print("[anh]", clean(e))
+            dbg("[anh]", clean(e))
             data = {"error": clean(e, 200)}
         self._send(200, json.dumps(data, ensure_ascii=False), "application/json; charset=utf-8")
 
@@ -5699,6 +6002,71 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def side_stream(self, name):
+        conn = self.connection
+        wlock = threading.Lock()
+        try:
+            acc = base64.b64encode(hashlib.sha1(
+                (self.headers.get("Sec-WebSocket-Key", "") + WS_GUID).encode()).digest()).decode()
+            self.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                              f"Connection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n").encode())
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+        except OSError:
+            return
+        disp = app.disp
+        cond, q = getattr(disp, name + "cond"), getattr(disp, name + "q")
+        label = "video+tiếng" if name == "v" else "tiếng"
+        closed = threading.Event()
+
+        def pong(payload):
+            with wlock:
+                self.wfile.write(ws_frame(payload, 10))
+
+        rx = WsReader(conn, pong)
+
+        def reader():
+            try:
+                while rx.recv(256):
+                    pass
+            except OSError:
+                pass
+            finally:
+                closed.set()
+                with cond:
+                    cond.notify_all()
+        threading.Thread(target=reader, daemon=True).start()
+        with cond:
+            nid = getattr(disp, name + "link_id") + 1
+            setattr(disp, name + "link_id", nid)
+            setattr(disp, name + "link", nid)
+            q.clear()
+        dbg(f"[{label}] kênh riêng đã kết nối")
+        try:
+            while not closed.is_set():
+                with cond:
+                    if not q:
+                        cond.wait(HEARTBEAT)
+                    if getattr(disp, name + "link") != nid:
+                        break
+                    parts, size = [], 0
+                    while q and size < 96 * 1024:
+                        m = q.popleft()
+                        parts.append(m)
+                        size += len(m)
+                if not parts:
+                    parts.append(frame_msg(b"H"))
+                with wlock:
+                    self.wfile.write(ws_frame(b"".join(parts)))
+        except OSError:
+            pass
+        closed.set()
+        with cond:
+            if getattr(disp, name + "link") == nid:
+                setattr(disp, name + "link", 0)
+                q.clear()
+        dbg(f"[{label}] kênh riêng ngắt kết nối")
+
     def stream(self, ws=False):
         conn = self.connection
         wlock = threading.Lock()
@@ -5714,7 +6082,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, (256 if ws else 32) * 1024)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, (48 if ws else 32) * 1024)
         except OSError:
             return
 
@@ -5730,8 +6098,15 @@ class Handler(BaseHTTPRequestHandler):
         STREAM_KNOWN[0] = self.client_address[0]
         with app.lock:
             app.disp.tcp_video = ws
+            host = (self.headers.get("Host") or "").strip().lower()
+            is_name = bool(host) and not host.startswith(("localhost", "127.", "[")) \
+                and not re.fullmatch(r"[\d.]+(:\d+)?", host)
+            app.web_url = f"https://{host}" if ws and is_name else app.lan_url
             app.disp.native = self.headers.get("X-Native") == "1"
-            app.native_sig, app.key_count, app.hud_key = None, 0, None
+            app.disp.anim = app.disp.native and self.headers.get("X-Anim") == "1"
+            app.ov_cache = (None, None)
+            app.native_sig, app.native_rows, app.key_count, app.hud_key = None, None, 0, None
+            app.kbd_sig = app.kbd_sug = None
         app.on_connect()
         print("[stream] ESP32-S3 kết nối:", self.client_address[0])
         closed = threading.Event()
@@ -5765,7 +6140,7 @@ class Handler(BaseHTTPRequestHandler):
                                     sess, ms = line.split(b",")
                                     app.on_pos(int(sess), int(ms))
                             except Exception as e:
-                                print("[pos]", clean(e))
+                                dbg("[pos]", clean(e))
                         else:
                             ch = KEYMAP.get(chr(buf[0]), chr(buf[0]))
                             buf = buf[1:]
@@ -5774,7 +6149,7 @@ class Handler(BaseHTTPRequestHandler):
                                 try:
                                     app.key(ch)
                                 except Exception as e:
-                                    print("[key]", clean(e))
+                                    dbg("[key]", clean(e))
             except OSError:
                 pass
             finally:
@@ -5791,7 +6166,7 @@ class Handler(BaseHTTPRequestHandler):
             disp.q.append(("C", frame_msg(b"D", bytes([1 if SERIAL[0] else 0]))))
             if disp.native:
                 disp.q.append(("C", frame_msg(b"F", digit_atlas())))
-            if disp.ui and disp.ui[0] not in (b"n", b"p"):
+            if disp.ui and disp.ui[0] not in (b"n", b"p", b"k"):
                 disp.q.append(("U", frame_msg(*disp.ui)))
             disp.cond.notify_all()
         threading.Thread(target=app.resync, daemon=True).start()
@@ -5939,7 +6314,7 @@ def x_news():
             if items:
                 return items[:30]
         except Exception as e:
-            print(f"[tin] {name}: {clean(e)}")
+            dbg(f"[tin] {name}: {clean(e)}")
             last = e
     raise last or ValueError("không có tin")
 
@@ -5972,7 +6347,7 @@ def x_cached(key, work, ttl):
             try:
                 X_CACHE[key] = (time.time() + ttl, work())
             except Exception as e:
-                print(f"[{key}]", clean(e))
+                dbg(f"[{key}]", clean(e))
                 X_CACHE[key] = (time.time() + 60, data)
             finally:
                 X_BUSY.discard(key)
@@ -6144,7 +6519,7 @@ def x_draw_photo(path, i=0, n=0):
                 photo_chip(im, W - 8 - int(tw(label, f2)) - 18, 8, label, f2)
             return im
         except Exception as e:
-            print("[anh]", path.name, e)
+            dbg("[anh]", path.name, e)
     cv = Canvas()
     centered(cv, 65, "Chưa có ảnh xem được", font(15, True), WHITE)
     centered(cv, 90, "Vào web, tab Ảnh để thêm ảnh", font(12), DIM)
@@ -6281,7 +6656,7 @@ def net_watch():
                 shown = state
                 app.refresh_status()
         except Exception as e:
-            print("[wifi]", clean(e))
+            dbg("[wifi]", clean(e))
 
 
 threading.Thread(target=net_watch, daemon=True).start()
@@ -6297,7 +6672,7 @@ if __name__ == "__main__":
             pass
     for stream_ in (sys.stdout, sys.stderr):
         if hasattr(stream_, "reconfigure"):
-            stream_.reconfigure(encoding="utf-8", errors="replace")
+            stream_.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     if not shutil.which("ffmpeg"):
         stop_with("THIẾU ffmpeg, server không chạy được.\n"
                   f"Cài: {install_hint('ffmpeg')}\nSau đó mở lại cửa sổ lệnh.")
@@ -6309,7 +6684,7 @@ if __name__ == "__main__":
         print("Cài xong hãy mở lại cửa sổ lệnh và chạy lại server.")
     ip = lan_ip()
     app = App()
-    app.web_url = f"http://{ip}:{PORT}"
+    app.web_url = app.lan_url = f"http://{ip}:{PORT}"
     app.show_missing()
     threading.Thread(target=beacon, daemon=True).start()
     print(f"Server: {app.web_url}")
