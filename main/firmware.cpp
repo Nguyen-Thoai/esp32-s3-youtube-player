@@ -83,6 +83,7 @@ struct Assembly {
   uint16_t fid;
   uint8_t got, cnt;
   uint32_t pts, total;
+  uint32_t seen[8];
 };
 
 typedef bool (*CheckFn)(char*, size_t);
@@ -256,6 +257,7 @@ void statsTask(void*);
 TaskHandle_t udpTaskH = nullptr;
 QueueHandle_t brightQ = nullptr;
 SemaphoreHandle_t aMtx = nullptr;
+SemaphoreHandle_t aInMtx = nullptr;
 
 RingbufHandle_t rxRb = nullptr;
 StaticRingbuffer_t rxRbStruct;
@@ -1137,6 +1139,8 @@ void kbState(const uint8_t* p, size_t len) {
   int r = p[2], c = p[3];
   uint32_t lt = be32(p + 4);
   if (lt > len - 8 || r > KB_SUG_ROW) return;
+  int maxC = r == KB_SUG_ROW ? KB_SUG_MAX : (r == KB_ROWS ? KB_FUNC : KB_COLS);
+  if (c >= maxC) return;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   if (kLoaded && rleDecode(p + 8, lt, kTop, (size_t)320 * KB_TOP_H)) {
     bool fresh = !kOn;
@@ -1416,8 +1420,8 @@ void drawStatus(char* text) {
 
 void displayTask(void*) {
   char local[128];
-  int curBr = 0, tgtBr = 200;
-  bool shown = false;
+  int curBr = 200, tgtBr = 200;
+  bool shown = true;
   uint32_t lastRamp = 0;
   const int BR_STEP = 20;
   const uint32_t BR_MS = 15;
@@ -1769,7 +1773,6 @@ bool aSync = false;
 void audioInLocked(uint16_t s, uint32_t off, const uint8_t* d, size_t pl);
 
 void audioIn(uint16_t s, uint32_t off, const uint8_t* d, size_t pl) {
-  static SemaphoreHandle_t aInMtx = xSemaphoreCreateMutex();
   xSemaphoreTake(aInMtx, portMAX_DELAY);
   audioInLocked(s, off, d, pl);
   xSemaphoreGive(aInMtx);
@@ -1971,8 +1974,9 @@ bool skipHeaders(WiFiClient& c) {
 }
 
 WiFiManager wm;
-WiFiManagerParameter pIp("sip", "IP hoac ten mien server", "", 60,
-                         "placeholder=\"LAN: 192.168.1.5   Cloudflare: wss://abc.trycloudflare.com\"");
+const int SERVER_LEN = 120;
+WiFiManagerParameter pIp("sip", "IP server hoac link Cloudflare", "", SERVER_LEN,
+                         "placeholder=\"192.168.1.5 / wss://...\"");
 
 void loadConfig() {
   prefs.begin("tdisp", true);
@@ -2008,9 +2012,27 @@ void applyServerParam() {
     if (serverManual) { serverManual = false; saveServerCfg(); }
     return;
   }
-  bool wss = v.startsWith("wss://");
   if (v.indexOf(' ') >= 0) return;
-  if (!wss && (v.indexOf('/') >= 0 || v.indexOf(':') >= 0)) return;
+  bool wss = false;
+  int sch = v.indexOf("://");
+  if (sch >= 0) {
+    String scheme = v.substring(0, sch);
+    scheme.toLowerCase();
+    wss = scheme == "wss" || scheme == "https";
+    if (!wss && scheme != "http") return;
+    v.remove(0, sch + 3);
+  }
+  int slash = v.indexOf('/');
+  if (slash >= 0) v.remove(slash);
+  if (v.endsWith(".trycloudflare.com")) wss = true;
+  if (wss) {
+    if (v.endsWith(":443")) v.remove(v.length() - 4);
+  } else {
+    String port = String(":") + SERVER_PORT_DEFAULT;
+    if (v.endsWith(port)) v.remove(v.length() - port.length());
+  }
+  if (!v.length() || v.indexOf(':') >= 0) return;
+  if (wss) v = "wss://" + v;
   if (!serverManual || v != serverIp) {
     serverIp = v;
     serverManual = true;
@@ -2020,14 +2042,14 @@ void applyServerParam() {
 
 void apCallback(WiFiManager*) {
   char m[128];
-  snprintf(m, sizeof(m), "Ket noi WiFi: %s", AP_NAME);
+  snprintf(m, sizeof(m), "Cai dat WiFi\n1. Ket noi WiFi: %s\n2. Mo trang: 192.168.4.1", AP_NAME);
   portalUsed = true;
   if (dispTask) postStatus(m);
   else drawStatus(m);
 }
 
 void portalPrepare() {
-  pIp.setValue(serverManual ? serverIp.c_str() : "", 60);
+  pIp.setValue(serverManual ? serverIp.c_str() : "", SERVER_LEN);
 }
 
 bool bootHold() {
@@ -2041,6 +2063,15 @@ bool bootHold() {
     delay(10);
   }
   return true;
+}
+
+static bool ntpStarted = false;
+
+static bool timeValid() { return time(nullptr) > 1700000000; }
+
+static void ntpKick() {
+  configTime(0, 0, "time.google.com", "time1.google.com", "time2.google.com");
+  ntpStarted = true;
 }
 
 void wifiBringUp() {
@@ -2070,6 +2101,7 @@ void wifiBringUp() {
   }
   applyServerParam();
   wifiTune();
+  if (serverManual && serverIp.startsWith("wss://") && !timeValid()) ntpKick();
 }
 
 void openPortalRuntime() {
@@ -2115,6 +2147,7 @@ bool discoverServer(uint32_t ms) {
 bool announced = false;
 
 void mediaReset(uint16_t sess, uint8_t flags, uint32_t rate) {
+  xSemaphoreTake(aInMtx, portMAX_DELAY);
   xSemaphoreTake(vMtx, portMAX_DELAY);
   portENTER_CRITICAL(&mux);
   vCount = 0;
@@ -2146,6 +2179,7 @@ void mediaReset(uint16_t sess, uint8_t flags, uint32_t rate) {
   if (abuf) xStreamBufferReset(abuf);
   xSemaphoreGive(aMtx);
   aSync = false;
+  xSemaphoreGive(aInMtx);
   wakeAudio();
   wakeDisplay();
 }
@@ -2155,14 +2189,14 @@ extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end") 
 const char* wsFail = "Khong noi duoc\nCloudflare";
 
 bool timeSynced() {
-  static bool started = false;
-  if (time(nullptr) > 1700000000) return true;
-  if (!started) {
-    started = true;
-    configTime(0, 0, "pool.ntp.org", "time.cloudflare.com", "time.google.com");
+  if (timeValid()) return true;
+  if (!ntpStarted) ntpKick();
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 60 && !timeValid(); i++) delay(100);
+    if (timeValid()) return true;
+    ntpKick();
   }
-  for (int i = 0; i < 150 && time(nullptr) <= 1700000000; i++) delay(100);
-  return time(nullptr) > 1700000000;
+  return false;
 }
 
 bool wsOpenLink(Link& L, const char* path) {
@@ -2202,7 +2236,7 @@ bool wsOpenLink(Link& L, const char* path) {
          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
          (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
     if (&L == &client) {
-      snprintf(wsMsg, sizeof(wsMsg), "TLS loi: %.30s\nheap %uK", le[0] ? le : "khong ket noi",
+      snprintf(wsMsg, sizeof(wsMsg), "TLS loi: %.30s%s\nheap %uK", le[0] ? le : "khong ket noi", strlen(le) > 30 ? "..." : "",
                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
       wsFail = wsMsg;
     }
@@ -2232,7 +2266,7 @@ bool wsOpenLink(Link& L, const char* path) {
   first[fl] = 0;
   if (state != 4 || !strstr(first, " 101")) {
     if (&L == &client) {
-      snprintf(wsMsg, sizeof(wsMsg), "Server tra: %.28s", first[0] ? first : "(trong)");
+      snprintf(wsMsg, sizeof(wsMsg), "Server tra: %.28s%s", first[0] ? first : "(trong)", strlen(first) > 28 ? "..." : "");
       wsFail = wsMsg;
     }
     return false;
@@ -2298,10 +2332,16 @@ void handlePacket(Assembly& a, const uint8_t* pkt, size_t n) {
   uint8_t idx = pkt[9], c = pkt[10];
   size_t pl = n - 11;
   if (s != curSess || !active || c == 0 || idx >= c || (size_t)idx * FRAG + pl > JMAX) return;
-  if (!a.have || fid != a.fid) {
-    if (a.have && a.got < a.cnt) stFrameLost++;
-    a = {true, fid, 0, c, p, 0};
+  if (idx < c - 1 && pl != FRAG) return;
+  if (pl > FRAG) return;
+  if (a.have && fid != a.fid && (uint16_t)(a.fid - fid) < 8) return;
+  if (!a.have || fid != a.fid || c != a.cnt) {
+    if (a.have) stFrameLost++;
+    a = {true, fid, 0, c, p, 0, {0}};
   }
+  uint32_t bit = 1UL << (idx & 31);
+  if (a.seen[idx >> 5] & bit) return;
+  a.seen[idx >> 5] |= bit;
   memcpy(asmBuf + (size_t)idx * FRAG, pkt + 11, pl);
   if (idx == a.cnt - 1) a.total = (uint32_t)idx * FRAG + pl;
   if (++a.got < a.cnt) return;
@@ -2497,11 +2537,11 @@ void audTask(void*) {
 
 void startSideTasks() {
   if (sideStarted) return;
-  sideStarted = true;
   size_t blk = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   size_t fre = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   bool ok = fre >= 45000 && blk >= 17000;
   if (!ok) return;
+  sideStarted = true;
   vskip = (uint8_t*)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
   atmp2 = (uint8_t*)heap_caps_malloc(AMAX + 8, MALLOC_CAP_SPIRAM);
   if (!vskip || !atmp2) return;
@@ -2529,7 +2569,7 @@ void netTask(void*) {
       continue;
     }
     downSince = 0;
-    if (!connectStream()) {
+    if (!(ctrlUp && client.connected()) && !connectStream()) {
       vTaskDelay(pdMS_TO_TICKS(1500));
       continue;
     }
@@ -2757,7 +2797,12 @@ static void termRow(int y, const char* tag, uint16_t col, const char* text) {
   tft.setTextColor(col, TFT_BLACK);
   tft.drawString(tag, T_X, y);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(text, T_TX, y);
+  String t = text;
+  if (tft.textWidth(t) > SCR_W - T_TX) {
+    while (t.length() && tft.textWidth(t + "...") > SCR_W - T_TX) t.remove(t.length() - 1);
+    t += "...";
+  }
+  tft.drawString(t, T_TX, y);
   tft.endWrite();
 }
 
@@ -2785,7 +2830,7 @@ static void termCheck(const char* text, CheckFn fn) {
     memcpy(typed, text, i);
     typed[i] = 0;
     termRow(y, "[ ... ]", TFT_YELLOW, typed);
-    delay(18);
+    delay(4);
   }
   char detail[32] = "";
   bool ok = fn(detail, sizeof(detail));
@@ -2795,7 +2840,7 @@ static void termCheck(const char* text, CheckFn fn) {
   termRow(y, ok ? "[ OK ]" : "[FAIL]", ok ? TFT_GREEN : TFT_RED, tTxt[tRow]);
   if (!ok) tAllOk = false;
   tRow++;
-  delay(150);
+  delay(40);
 }
 
 static bool chkScreen(char* d, size_t n) {
@@ -2818,18 +2863,14 @@ static bool chkWifi(char* d, size_t n) {
   return WiFi.status() == WL_CONNECTED;
 }
 static bool chkServer(char* d, size_t n) {
-  if (serverManual && serverIp.startsWith("wss://")) {
-    snprintf(d, n, " Cloudflare");
-    announced = true;
+  if (connectStream()) {
+    if (wsMode) snprintf(d, n, " Cloudflare");
+    else snprintf(d, n, " %s", serverIp.c_str());
     return true;
   }
-  WiFiClient c;
-  bool ok = false;
-  if (serverIp.length()) ok = c.connect(serverIp.c_str(), serverPort, 1500);
-  if (!ok && !serverManual && discoverServer(3000)) ok = c.connect(serverIp.c_str(), serverPort, 1500);
-  c.stop();
-  if (ok) { snprintf(d, n, " %s", serverIp.c_str()); announced = true; }
-  return ok;
+  if (snprintf(d, n, " %s", statusMsg) >= (int)n) strcpy(d + n - 4, "...");
+  for (char* p = d; *p; p++) if (*p == '\n') *p = ' ';
+  return false;
 }
 
 static bool chkReady(char*, size_t) { return true; }
@@ -2841,8 +2882,7 @@ static void termFinish() {
   }
   if (tAllOk) termCheck("Ready - Nguyen Thoai", chkReady);
   else        termCheck("Not Ready - Continue", chkNotReady);
-  delay(tAllOk ? 900 : 2500);
-  for (int b = 200; b >= 0; b -= 20) { tft.setBrightness(b); delay(15); }
+  delay(tAllOk ? 250 : 2500);
 }
 
 void bootTerminal() {
@@ -2921,6 +2961,7 @@ void setup() {
   layerMtx = xSemaphoreCreateMutex();
   vMtx = xSemaphoreCreateMutex();
   aMtx = xSemaphoreCreateMutex();
+  aInMtx = xSemaphoreCreateMutex();
   brightQ = xQueueCreate(1, sizeof(uint8_t));
 
   tft.init();
@@ -2957,8 +2998,6 @@ void setup() {
   statusMsg[0] = 0;
   statusDirty = false;
   portEXIT_CRITICAL(&mux);
-  tft.fillScreen(TFT_BLACK);
-  tft.setBrightness(0);
 
   xTaskCreatePinnedToCore(displayTask, "disp", 8192, nullptr, 3, &dispTask, 1);
   if (audioOk) xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 5, &audioTaskH, 1);
