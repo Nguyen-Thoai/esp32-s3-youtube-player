@@ -1,5 +1,6 @@
 // Buid For ESP32 S3 1.9" Parallel 8 Bit
 // By Nguyen Thoai
+#include <Arduino.h>
 #define LGFX_USE_V1
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -35,7 +36,6 @@ volatile bool serialLog = false;
 #define BAT_DIV 2
 #define BAT_CAL 1.000f
 #define BAT_SAMPLES 64
-#define BAT_EVERY_MS 10000
 #define PIN_ENC_A 11
 #define PIN_ENC_B 12
 #define PIN_ENC_SW 10
@@ -225,6 +225,17 @@ public:
 
 LGFX tft;
 Link client;
+Link vlink;
+Link alink;
+uint8_t* atmp3 = nullptr;
+volatile bool alinkUp = false;
+TaskHandle_t audTaskH = nullptr;
+uint8_t* atmp2 = nullptr;
+bool sideStarted = false;
+volatile bool vlinkUp = false;
+char wsMsg[72];
+TaskHandle_t vidTaskH = nullptr;
+uint8_t* vskip = nullptr;
 WiFiUDP udp;
 AsyncUDP aud;
 JPEGDEC jpeg;
@@ -240,6 +251,8 @@ TaskHandle_t dispTask = nullptr;
 TaskHandle_t audioTaskH = nullptr;
 TaskHandle_t keysTaskH = nullptr;
 TaskHandle_t netTaskH = nullptr;
+TaskHandle_t statsTaskH = nullptr;
+void statsTask(void*);
 TaskHandle_t udpTaskH = nullptr;
 QueueHandle_t brightQ = nullptr;
 SemaphoreHandle_t aMtx = nullptr;
@@ -253,7 +266,7 @@ volatile bool wsMode = false;
 StreamBufferHandle_t abuf = nullptr;
 StaticStreamBuffer_t abufStruct;
 i2s_chan_handle_t i2sTx = nullptr;
-uint8_t atmp[AMAX + 8];
+uint8_t* atmp = nullptr;
 volatile uint32_t gainQ8 = 0;
 
 volatile uint16_t curSess = 0;
@@ -281,7 +294,7 @@ volatile uint32_t decEmaUs = 20000;
 const int VIZ_N = 32, VIZ_Y = 99, VIZ_H = 32, VIZ_BASE = 130 - VIZ_Y;
 const int VFFT = 1024, VRING = 8192;
 const uint32_t VIZ_MS = 16;
-int16_t vizRing[VRING];
+int16_t* vizRing = nullptr;
 volatile bool vizOn = false;
 
 static inline int64_t audioPosUsLocked(int64_t nowUs) {
@@ -388,8 +401,9 @@ inline void wakeAudio() {
   if (audioTaskH) xTaskNotifyGive(audioTaskH);
 }
 
-extern volatile bool nOn, progOn;
-static inline void nOnOff() { nOn = false; progOn = false; }
+extern volatile bool nOn, progOn, kOn;
+volatile bool skOn = false;
+static inline void nOnOff() { nOn = false; progOn = false; kOn = false; skOn = false; }
 
 void postStatus(const char* s) {
   bool changed = false;
@@ -643,7 +657,7 @@ void decodeJpeg(const uint8_t* data, uint32_t len, bool lay) {
   xSemaphoreGive(layerMtx);
 }
 
-static float vRe[VFFT], vIm[VFFT], vWin[VFFT], vCos[VFFT / 2], vSin[VFFT / 2];
+static float *vRe, *vIm, *vWin, *vCos, *vSin;
 static uint16_t vLo[VIZ_N], vHi[VIZ_N];
 static float vLvl[VIZ_N], vPeak[VIZ_N];
 
@@ -699,7 +713,7 @@ static bool vizTargets(float* out) {
   portEXIT_CRITICAL(&clkMux);
   uint32_t end = (uint32_t)(us * rate / 1000000LL);
   if (end > written) end = written;
-  if (end < VFFT * 2) return false;
+  if (end < VFFT * 2 || !vizRing) return false;
   vizInit(rate);
   uint32_t p = end - VFFT * 2;
   for (int i = 0; i < VFFT; i++, p += 2) {
@@ -778,7 +792,7 @@ static void vizFrame() {
 SemaphoreHandle_t nMtx = nullptr;
 uint16_t *nA = nullptr, *nB = nullptr, *nHdr = nullptr, *progBase = nullptr, *atlas = nullptr;
 uint8_t* nRx = nullptr;
-const size_t NAT_RX = 160 * 1024;
+const size_t NAT_RX = 240 * 1024;
 bool natReady = false;
 NMenu nm;
 NRect nFrom, nTo;
@@ -787,7 +801,24 @@ uint16_t nSent = 0;
 int nIdx = 0, nStreak = 0;
 char nAccKey = 0;
 volatile bool nOn = false;
+volatile bool kOn = false;
+bool nEdit = false;
 bool nLoaded = false, nNew = true, nLocked = false, nDirty = false, nMoving = false;
+
+uint16_t* ovBuf = nullptr;
+volatile bool ovOn = false;
+int ovX = 0, ovY = 0, ovW = 0, ovH = 0;
+const uint16_t OV_KEY = 0xF81F;
+const int OV_MAX_PX = 320 * 26;
+
+struct SkShape { uint8_t type, r; int16_t x, y, w, h; uint8_t ca[3], cb[3]; int16_t off; };
+const int SK_MAX = 12, SK_REC = 18;
+SkShape skS[SK_MAX];
+int skN = 0, skY0 = 0, skY1 = 0;
+uint16_t skPeriod = 1200;
+uint32_t skT0 = 0;
+uint16_t* skBase = nullptr;
+bool animReady = false;
 
 volatile bool progOn = false;
 uint16_t progSess = 0;
@@ -795,15 +826,30 @@ uint32_t progStart = 0, progDur = 0;
 int atlasW = 0, atlasH = 0;
 uint8_t atlasAdv[11];
 
+const int KB_TOP_H = 48, KB_SUG_Y = 48, KB_SUG_H = 21, KB_KEYS_Y = 69, KB_KEYS_H = 101;
+const int KB_ROWS = 4, KB_COLS = 10, KB_FUNC = 4, KB_SUG_ROW = 5, KB_SUG_MAX = 3;
+uint16_t *kTop = nullptr, *kSugA = nullptr, *kSugB = nullptr, *kA = nullptr, *kB = nullptr;
+bool kLoaded = false, kLocked = false, kDirty = false;
+int kR = 1, kC = 0, kSugN = 0;
+uint32_t kLockT = 0;
+
 bool natInit() {
   nMtx = xSemaphoreCreateMutex();
+  kTop = (uint16_t*)allocBig((size_t)320 * KB_TOP_H * 2);
+  kSugA = (uint16_t*)allocBig((size_t)320 * KB_SUG_H * 2);
+  kSugB = (uint16_t*)allocBig((size_t)320 * KB_SUG_H * 2);
+  kA = (uint16_t*)allocBig((size_t)320 * KB_KEYS_H * 2);
+  kB = (uint16_t*)allocBig((size_t)320 * KB_KEYS_H * 2);
   nA = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
   nB = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
   nHdr = (uint16_t*)allocBig((size_t)320 * NAT_HDR_H * 2);
   progBase = (uint16_t*)allocBig((size_t)320 * PROG_H * 2);
   atlas = (uint16_t*)allocBig((size_t)8 * 11 * 16 * 2);
   nRx = allocBig(NAT_RX);
-  return nMtx && nA && nB && nHdr && progBase && atlas && nRx;
+  ovBuf = (uint16_t*)allocBig((size_t)OV_MAX_PX * 2);
+  skBase = (uint16_t*)allocBig((size_t)SCR_W * SCR_H * 2);
+  animReady = ovBuf && skBase;
+  return nMtx && nA && nB && nHdr && progBase && atlas && nRx && kTop && kSugA && kSugB && kA && kB;
 }
 
 static NRect natNow() {
@@ -826,12 +872,66 @@ static void natGo(int i, bool snap) {
   nDirty = true;
 }
 
+static int kbWidth(int r) { return r == KB_SUG_ROW ? kSugN : (r == KB_ROWS ? KB_FUNC : KB_COLS); }
+
+static void kbCellRect(int r, int c, int& x, int& y, int& w, int& h) {
+  if (r < KB_ROWS) { x = c * 32; y = KB_KEYS_Y + r * 20; w = 32; h = 20; }
+  else if (r == KB_ROWS) { x = c * 80; y = KB_KEYS_Y + 80; w = 80; h = 21; }
+  else { x = 4 + c * 104; y = KB_SUG_Y; w = 104; h = KB_SUG_H; }
+}
+
+static void kbStep(int d) {
+  int total = 0, idx = 0;
+  for (int r = 0; r <= KB_SUG_ROW; r++) total += kbWidth(r);
+  if (total <= 0) return;
+  if (kC < kbWidth(kR)) {
+    for (int r = 0; r < kR; r++) idx += kbWidth(r);
+    idx += kC;
+  }
+  idx = ((idx + d) % total + total) % total;
+  for (int r = 0; r <= KB_SUG_ROW; r++) {
+    int w = kbWidth(r);
+    if (idx < w) { kR = r; kC = idx; return; }
+    idx -= w;
+  }
+}
+
+static void kbMove(int dr) {
+  const int total = KB_SUG_ROW + 1;
+  int w0 = kbWidth(kR);
+  float col = (kC + 0.5f) / (float)(w0 > 1 ? w0 : 1);
+  kR = ((kR + dr) % total + total) % total;
+  if (kR == KB_SUG_ROW && kSugN == 0) kR = ((kR + dr) % total + total) % total;
+  int w = kbWidth(kR);
+  int c = (int)(col * w);
+  kC = c < w - 1 ? c : w - 1;
+  if (kC < 0) kC = 0;
+}
+
 void natKey(char c) {
   if (!natReady) return;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   nSent++;
   nLastKey = millis();
+  if (kOn) {
+    if (kLocked && nLastKey - kLockT > 400) kLocked = false;
+    if (c == 'n' || c == 'p' || c == 'N' || c == 'P') {
+      if (!kLocked) {
+        if (c == 'n') kbStep(1);
+        else if (c == 'p') kbStep(-1);
+        else kbMove(c == 'N' ? 1 : -1);
+        kDirty = true;
+      }
+    } else if (!(c == 'H' || (c == 'k' && kR < KB_ROWS))) {
+      kLocked = true;
+      kLockT = nLastKey;
+    }
+    xSemaphoreGive(nMtx);
+    wakeDisplay();
+    return;
+  }
   int d = c == 'n' ? 1 : c == 'p' ? -1 : 0;
+  if (nEdit) d = 0;
   if (nOn && nm.grid && (c == 'N' || c == 'P')) d = c == 'N' ? 4 : -4;
   if (!d) {
     nLocked = true;
@@ -900,8 +1000,12 @@ void natState(const uint8_t* p, size_t len) {
   if (len < 5) return;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   uint16_t ack = be16(p);
-  int idx = be16(p + 2);
+  uint16_t raw = be16(p + 2);
+  bool edit = (raw & 0x8000) != 0;
+  int idx = raw & 0x7FFF;
   if (nLoaded && idx < nm.count && rleDecode(p + 4, len - 4, nHdr, (size_t)320 * NAT_HDR_H)) {
+    nEdit = edit;
+    kOn = false;
     bool fresh = !nOn || nNew;
     bool current = ack == nSent || millis() - nLastKey > 600;
     if (current) nLocked = false;
@@ -923,6 +1027,7 @@ void natState(const uint8_t* p, size_t len) {
   portEXIT_CRITICAL(&mux);
   progOn = false;
   vizOn = false;
+  skOn = false;
   wakeDisplay();
 }
 
@@ -931,6 +1036,12 @@ void natConnect() {
   xSemaphoreTake(nMtx, portMAX_DELAY);
   nSent = 0;
   nOn = false;
+  kOn = false;
+  ovOn = false;
+  kLoaded = false;
+  kLocked = false;
+  kSugN = 0;
+  nEdit = false;
   nLoaded = false;
   nNew = true;
   nLocked = false;
@@ -946,6 +1057,151 @@ void natAtlas(const uint8_t* p, size_t len) {
   atlasH = p[1];
 }
 
+static uint32_t be32(const uint8_t* p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+void natPatch(const uint8_t* p, size_t len) {
+  if (len < 8) return;
+  uint32_t y = be16(p), h = be16(p + 2), la = be32(p + 4);
+  if (!h || la > len - 8) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  if (nLoaded && !nm.grid && y + h <= nm.contentH) {
+    size_t npx = (size_t)320 * h;
+    uint16_t* a = nA + (size_t)320 * y;
+    uint16_t* b = nB + (size_t)320 * y;
+    if (rleDecode(p + 8, la, a, npx) && rleDecode(p + 8 + la, len - 8 - la, b, npx)) {
+      for (size_t i = 0; i < npx; i++) b[i] ^= a[i];
+      nDirty = true;
+    }
+  }
+  xSemaphoreGive(nMtx);
+  wakeDisplay();
+}
+
+void ovSet(const uint8_t* p, size_t len) {
+  if (!animReady || len < 1) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  bool on = false;
+  if (p[0] == 1 && len > 9) {
+    int x = be16(p + 1), y = be16(p + 3), w = be16(p + 5), h = be16(p + 7);
+    if (w > 0 && h > 0 && x + w <= 320 && y + h <= 170 && w * h <= OV_MAX_PX &&
+        rleDecode(p + 9, len - 9, ovBuf, (size_t)w * h)) {
+      ovX = x; ovY = y; ovW = w; ovH = h;
+      on = true;
+    }
+  }
+  ovOn = on;
+  nDirty = true;
+  xSemaphoreGive(nMtx);
+  wakeDisplay();
+}
+
+void kbContent(const uint8_t* p, size_t len) {
+  if (len < 7 || p[0] != KB_ROWS || p[1] != KB_COLS || p[2] != KB_FUNC) return;
+  uint32_t la = be32(p + 3);
+  if (la > len - 7) return;
+  size_t npx = (size_t)320 * KB_KEYS_H;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  bool ok = rleDecode(p + 7, la, kA, npx) && rleDecode(p + 7 + la, len - 7 - la, kB, npx);
+  if (ok) for (size_t i = 0; i < npx; i++) kB[i] ^= kA[i];
+  kLoaded = ok;
+  if (!ok) kOn = false;
+  xSemaphoreGive(nMtx);
+}
+
+void kbSug(const uint8_t* p, size_t len) {
+  if (len < 5) return;
+  int n = p[0];
+  uint32_t la = be32(p + 1);
+  if (n > KB_SUG_MAX || la > len - 5) return;
+  size_t npx = (size_t)320 * KB_SUG_H;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  bool ok = rleDecode(p + 5, la, kSugA, npx) && rleDecode(p + 5 + la, len - 5 - la, kSugB, npx);
+  if (ok) {
+    for (size_t i = 0; i < npx; i++) kSugB[i] ^= kSugA[i];
+    kSugN = n;
+    if (kR == KB_SUG_ROW) {
+      if (!kSugN) { kR = 1; kC = 0; }
+      else if (kC > kSugN - 1) kC = kSugN - 1;
+    }
+    kDirty = true;
+  }
+  xSemaphoreGive(nMtx);
+  wakeDisplay();
+}
+
+void kbState(const uint8_t* p, size_t len) {
+  if (len < 8) return;
+  uint16_t ack = be16(p);
+  int r = p[2], c = p[3];
+  uint32_t lt = be32(p + 4);
+  if (lt > len - 8 || r > KB_SUG_ROW) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  if (kLoaded && rleDecode(p + 8, lt, kTop, (size_t)320 * KB_TOP_H)) {
+    bool fresh = !kOn;
+    bool current = ack == nSent || millis() - nLastKey > 600;
+    if (current) kLocked = false;
+    if (fresh || current) { kR = r; kC = c; }
+    nOn = false;
+    kOn = true;
+    kDirty = true;
+  }
+  bool on = kOn;
+  xSemaphoreGive(nMtx);
+  if (!on) return;
+  portENTER_CRITICAL(&mux);
+  uiReady = -1;
+  videoMode = false;
+  statusMsg[0] = 0;
+  statusDirty = false;
+  portEXIT_CRITICAL(&mux);
+  progOn = false;
+  vizOn = false;
+  skOn = false;
+  wakeDisplay();
+}
+
+static void kbCompose() {
+  memcpy(fb, kTop, (size_t)320 * KB_TOP_H * 2);
+  memcpy(fb + 320 * KB_SUG_Y, kSugA, (size_t)320 * KB_SUG_H * 2);
+  memcpy(fb + 320 * KB_KEYS_Y, kA, (size_t)320 * KB_KEYS_H * 2);
+  int x, y, w, h;
+  kbCellRect(kR, kC, x, y, w, h);
+  if (kR == KB_SUG_ROW) {
+    if (kC < kSugN)
+      for (int j = 0; j < h; j++) memcpy(fb + (y + j) * 320 + x, kSugB + j * 320 + x, (size_t)w * 2);
+  } else {
+    for (int j = 0; j < h; j++) memcpy(fb + (y + j) * 320 + x, kB + (y - KB_KEYS_Y + j) * 320 + x, (size_t)w * 2);
+  }
+}
+
+static void kbFrame() {
+  if (!kOn) return;
+  xSemaphoreTake(nMtx, portMAX_DELAY);
+  bool draw = kOn && kDirty;
+  if (draw) {
+    kDirty = false;
+    kbCompose();
+  }
+  xSemaphoreGive(nMtx);
+  if (draw) {
+    tft.startWrite();
+    tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
+    tft.endWrite();
+  }
+}
+
+static void ovBlit(uint16_t* out) {
+  if (!ovOn || !ovBuf) return;
+  for (int j = 0; j < ovH; j++) {
+    uint16_t* d = out + (ovY + j) * 320 + ovX;
+    const uint16_t* s = ovBuf + j * ovW;
+    for (int i = 0; i < ovW; i++)
+      if (s[i] != OV_KEY) d[i] = s[i];
+  }
+}
+
 static bool natFrame() {
   if (!nOn) return false;
   xSemaphoreTake(nMtx, portMAX_DELAY);
@@ -955,6 +1211,7 @@ static bool natFrame() {
     nDirty = false;
     nMoving = moving;
     natCompose(fb, nHdr, nA, nB, nm, nIdx, natNow());
+    ovBlit(fb);
   }
   xSemaphoreGive(nMtx);
   if (draw) {
@@ -989,10 +1246,114 @@ static void progFrame(bool force) {
   }
 }
 
+static void skStart(const uint8_t* b, size_t len) {
+  if (!animReady || len < 3) return;
+  int n = b[0];
+  size_t hdr = 3 + (size_t)n * SK_REC;
+  if (n < 1 || n > SK_MAX || len <= hdr) return;
+  if (!rleDecode(b + hdr, len - hdr, fb, (size_t)SCR_W * SCR_H)) return;
+  skPeriod = be16(b + 1);
+  if (skPeriod < 200) skPeriod = 200;
+  int y0 = SCR_H, y1 = 0;
+  for (int i = 0; i < n; i++) {
+    const uint8_t* q = b + 3 + i * SK_REC;
+    SkShape& s = skS[i];
+    s.type = q[0];
+    s.r = q[1];
+    s.x = (int16_t)be16(q + 2);
+    s.y = (int16_t)be16(q + 4);
+    s.w = (int16_t)be16(q + 6);
+    s.h = (int16_t)be16(q + 8);
+    for (int c = 0; c < 3; c++) {
+      s.ca[c] = q[10 + c];
+      s.cb[c] = q[13 + c];
+    }
+    s.off = (int16_t)be16(q + 16);
+    int a = s.type == 1 ? s.y - s.r - 1 : s.y;
+    int e = s.type == 1 ? s.y + s.r + 2 : s.y + s.h;
+    if (a < y0) y0 = a;
+    if (e > y1) y1 = e;
+  }
+  if (y0 < 0) y0 = 0;
+  if (y1 > SCR_H) y1 = SCR_H;
+  if (y1 <= y0) return;
+  memcpy(skBase, fb, (size_t)SCR_W * SCR_H * 2);
+  skN = n;
+  skY0 = y0;
+  skY1 = y1;
+  skT0 = millis();
+  tft.startWrite();
+  tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
+  tft.endWrite();
+  skOn = true;
+}
+
+static inline uint16_t skColor(const uint8_t* a, const uint8_t* b, float t) {
+  int r = (int)(a[0] + (b[0] - a[0]) * t + 0.5f);
+  int g = (int)(a[1] + (b[1] - a[1]) * t + 0.5f);
+  int bl = (int)(a[2] + (b[2] - a[2]) * t + 0.5f);
+  return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3));
+}
+
+static void skFrame() {
+  if (!skOn || !skBase) return;
+  static uint32_t last = 0;
+  uint32_t now = millis();
+  if (now - last < 16) return;
+  last = now;
+  float ph = (float)((now - skT0) % skPeriod) / (float)skPeriod;
+  int rows = skY1 - skY0;
+  memcpy(fb + skY0 * SCR_W, skBase + skY0 * SCR_W, (size_t)rows * SCR_W * 2);
+  for (int i = 0; i < skN; i++) {
+    const SkShape& s = skS[i];
+    if (s.type == 0) {
+      float t = 0.5f + 0.5f * sinf(6.2831853f * ph + s.off / 1000.0f);
+      uint16_t c = skColor(s.ca, s.cb, t);
+      for (int py = 0; py < s.h; py++) {
+        int y = s.y + py;
+        if (y < 0 || y >= SCR_H) continue;
+        for (int px = 0; px < s.w; px++) {
+          int x = s.x + px;
+          if (x < 0 || x >= SCR_W) continue;
+          int cov = rrCover(px, py, s.w, s.h, s.r);
+          if (!cov) continue;
+          uint16_t* d = fb + y * SCR_W + x;
+          *d = cov >= 256 ? c : mix565(*d, c, cov);
+        }
+      }
+    } else {
+      float R = s.r, thick = s.w, sweep = s.h;
+      float a0 = -90.0f + 360.0f * ph;
+      uint16_t c = skColor(s.ca, s.ca, 0);
+      for (int y = s.y - s.r - 1; y <= s.y + s.r + 1; y++) {
+        if (y < 0 || y >= SCR_H) continue;
+        for (int x = s.x - s.r - 1; x <= s.x + s.r + 1; x++) {
+          if (x < 0 || x >= SCR_W) continue;
+          float dx = x + 0.5f - s.x, dy = y + 0.5f - s.y;
+          float d = sqrtf(dx * dx + dy * dy);
+          float rad = fminf(1.0f, fmaxf(0.0f, R - d + 0.5f)) * fminf(1.0f, fmaxf(0.0f, d - (R - thick) + 0.5f));
+          if (rad <= 0) continue;
+          float rel = fmodf(atan2f(dy, dx) * 57.29578f - a0 + 720.0f, 360.0f);
+          if (rel > sweep) continue;
+          float cap = fminf(1.0f, fminf(rel, sweep - rel) * 0.0174533f * d + 0.5f);
+          int cov = (int)(rad * cap * 256.0f);
+          if (cov <= 0) continue;
+          uint16_t* p = fb + y * SCR_W + x;
+          *p = cov >= 256 ? c : mix565(*p, c, cov);
+        }
+      }
+    }
+  }
+  tft.startWrite();
+  tft.pushImage(0, skY0, SCR_W, rows, (const lgfx::rgb565_t*)(fb + skY0 * SCR_W));
+  tft.endWrite();
+}
+
 void showUI(int i) {
   char k = uiKind[i];
   vizOn = false;
   progOn = false;
+  skOn = false;
   if (k == 'p') {
     const uint8_t* b = uiBuf[i];
     if (uiLen[i] > 11 && rleDecode(b + 11, uiLen[i] - 11, fb, (size_t)SCR_W * SCR_H)) {
@@ -1010,6 +1371,8 @@ void showUI(int i) {
       tft.pushImage(0, 0, SCR_W, SCR_H, (const lgfx::rgb565_t*)fb);
       tft.endWrite();
     }
+  } else if (k == 's') {
+    skStart(uiBuf[i], uiLen[i]);
   } else if (k == 'U' || k == 'u') {
     if (rleDecode(uiBuf[i], uiLen[i], fb, (size_t)SCR_W * SCR_H)) {
       if (k == 'u') {
@@ -1027,6 +1390,7 @@ void showUI(int i) {
 
 void drawStatus(char* text) {
   vizOn = false;
+  skOn = false;
   int nl = 1;
   for (char* c = text; *c; c++) if (*c == '\n') nl++;
   const int lh = 20;
@@ -1104,9 +1468,11 @@ void displayTask(void*) {
       continue;
     }
 
-    if (nOn) { shown = true; vizOn = false; progOn = false; }
+    if (nOn || kOn) { shown = true; vizOn = false; progOn = false; skOn = false; }
     if (vizOn && !videoMode) vizFrame();
     bool sliding = !videoMode && natFrame();
+    if (!videoMode) skFrame();
+    if (!videoMode) kbFrame();
     if (!videoMode) progFrame(false);
 
     uint32_t waitMs = active ? 10 : 100;
@@ -1180,6 +1546,7 @@ void displayTask(void*) {
     }
     if (ramping && waitMs > 5) waitMs = 5;
     if (vizOn && waitMs > 4) waitMs = 4;
+    if (skOn && waitMs > 8) waitMs = 8;
     if (progOn && waitMs > 30) waitMs = 30;
     if (sliding) waitMs = 1;
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitMs));
@@ -1330,7 +1697,6 @@ void audioTask(void*) {
       portENTER_CRITICAL(&clkMux);
       aPlayEndUs = 0;
       portEXIT_CRITICAL(&clkMux);
-      LOGF("[audio] rate=%u\n", (unsigned)aRate);
     }
     if (!audioMode || paused || !active) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)); continue; }
 
@@ -1364,7 +1730,7 @@ void audioTask(void*) {
     }
 
     uint32_t wp = aWritten;
-    for (int i = 0; i < n; i++) vizRing[(wp + i) & (VRING - 1)] = mono[i];
+    if (vizRing) for (int i = 0; i < n; i++) vizRing[(wp + i) & (VRING - 1)] = mono[i];
 
     size_t wr = 0;
     int64_t t0 = esp_timer_get_time();
@@ -1400,7 +1766,16 @@ uint16_t aSess = 0xFFFF;
 uint32_t aExp = 0;
 bool aSync = false;
 
+void audioInLocked(uint16_t s, uint32_t off, const uint8_t* d, size_t pl);
+
 void audioIn(uint16_t s, uint32_t off, const uint8_t* d, size_t pl) {
+  static SemaphoreHandle_t aInMtx = xSemaphoreCreateMutex();
+  xSemaphoreTake(aInMtx, portMAX_DELAY);
+  audioInLocked(s, off, d, pl);
+  xSemaphoreGive(aInMtx);
+}
+
+void audioInLocked(uint16_t s, uint32_t off, const uint8_t* d, size_t pl) {
   static const uint8_t zeros[512] = {0};
   if (s != curSess || !audioMode || !abuf || pl == 0) return;
   if (s != aSess) { aSess = s; aSync = false; }
@@ -1420,7 +1795,6 @@ void audioIn(uint16_t s, uint32_t off, const uint8_t* d, size_t pl) {
 }
 
 uint32_t lastRep = 0;
-uint32_t lastBat = 0;
 volatile bool batNow = true;
 
 uint32_t batteryMv() {
@@ -1460,7 +1834,7 @@ int32_t reportMs() {
 }
 
 void flushKeys() {
-  uint8_t buf[72];
+  uint8_t buf[128];
   int n = 0;
   char c;
   while (n < 32 && xQueueReceive(keyQ, &c, 0) == pdTRUE) {
@@ -1471,6 +1845,7 @@ void flushKeys() {
   if (active && now - lastRep >= 100) {
     lastRep = now;
     n += snprintf((char*)buf + n, sizeof(buf) - n, "#%u,%d\n", (unsigned)curSess, (int)reportMs());
+    if (n > (int)sizeof(buf)) n = sizeof(buf);
   }
 
   static uint32_t lastRead = 0, hist[11];
@@ -1492,17 +1867,14 @@ void flushKeys() {
     uint32_t mv = t[cnt / 2];
     batPct = batteryPct(mv);
     batMv = mv;
-    if (batNow || now - lastBat >= BAT_EVERY_MS) {
-      batNow = false;
-      lastBat = now;
-      LOGF("[bat] %u mV %d%%\n", (unsigned)mv, batPct);
-    }
+    batNow = false;
   }
 
   static uint32_t lastRssi = 0;
   if (ctrlUp && now - lastRssi >= 2000) {
     lastRssi = now;
     n += snprintf((char*)buf + n, sizeof(buf) - n, "~%d,%d,%u\n", (int)WiFi.RSSI(), batPct, (unsigned)batMv);
+    if (n > (int)sizeof(buf)) n = sizeof(buf);
   }
   if (n && client.connected()) client.write(buf, n);
 }
@@ -1517,42 +1889,53 @@ void waitSocket(uint32_t ms) {
   if (select(fd + 1, &rd, nullptr, nullptr, &tv) < 0) vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
-bool readN(uint8_t* dst, size_t n, uint32_t timeoutMs) {
+bool readNL(Link& L, uint8_t* dst, size_t n, uint32_t timeoutMs) {
+  bool main = (&L == &client);
   size_t got = 0;
   uint32_t t = millis();
   while (got < n) {
-    flushKeys();
-    int a = client.available();
+    if (main) flushKeys();
+    int a = L.available();
     if (a > 0) {
-      int r = client.read(dst + got, min((size_t)a, n - got));
+      int r = L.read(dst + got, min((size_t)a, n - got));
       if (r > 0) { got += r; stRx += r; }
       t = millis();
     } else {
-      if (!client.connected()) return false;
+      if (!L.connected()) return false;
+      if (!main && !ctrlUp) return false;
       if (millis() - t > timeoutMs) return false;
-      waitSocket(5);
+      if (main) waitSocket(5); else vTaskDelay(pdMS_TO_TICKS(2));
     }
   }
   return true;
 }
 
-bool skipN(size_t n) {
+bool readN(uint8_t* dst, size_t n, uint32_t timeoutMs) {
+  return readNL(client, dst, n, timeoutMs);
+}
+
+bool skipNL(Link& L, size_t n) {
+  bool main = (&L == &client);
+  uint8_t* b = main ? atmp : vskip;
+  size_t cap = main ? (size_t)AMAX : (size_t)1024;
   while (n) {
-    size_t c = n > AMAX ? AMAX : n;
-    if (!readN(atmp, c, 3000)) return false;
+    size_t c = n > cap ? cap : n;
+    if (!readNL(L, b, c, 3000)) return false;
     n -= c;
   }
   return true;
 }
 
-bool recvVideoTcp(uint32_t len) {
+bool skipN(size_t n) { return skipNL(client, n); }
+
+bool recvVideoOn(Link& L, uint32_t len) {
   uint8_t h[6];
-  if (len < 7 || len > JMAX + 6 || !readN(h, 6, 3000)) return false;
+  if (len < 7 || len > JMAX + 6 || !readNL(L, h, 6, 3000)) return false;
   uint16_t s = ((uint16_t)h[0] << 8) | h[1];
   uint32_t pts = ((uint32_t)h[2] << 24) | ((uint32_t)h[3] << 16) | ((uint32_t)h[4] << 8) | h[5];
   uint32_t total = len - 6, off;
-  if (s != curSess || !active || !vAlloc(total, off)) return skipN(total);
-  if (!readN(vr + off, total, 3000)) return false;
+  if (s != curSess || !active || !vAlloc(total, off)) return skipNL(L, total);
+  if (!readNL(L, vr + off, total, 3000)) return false;
   if (!vCommit(off, total, pts, s)) return true;
   lastPts = pts;
   if (!audioMode && !swStarted) {
@@ -1565,6 +1948,8 @@ bool recvVideoTcp(uint32_t len) {
   wakeDisplay();
   return true;
 }
+
+bool recvVideoTcp(uint32_t len) { return recvVideoOn(client, len); }
 
 bool skipHeaders(WiFiClient& c) {
   int state = 0;
@@ -1685,8 +2070,6 @@ void wifiBringUp() {
   }
   applyServerParam();
   wifiTune();
-  Serial.printf("[wifi] %s ip=%s server=%s%s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
-                serverIp.length() ? serverIp.c_str() : "(tu tim)", serverManual ? " (nhap tay)" : "");
 }
 
 void openPortalRuntime() {
@@ -1718,7 +2101,6 @@ bool discoverServer(uint32_t ms) {
           if (ip != serverIp) {
             serverIp = ip;
             saveServerIp();
-            Serial.printf("[server] tim thay %s:%u\n", ip.c_str(), (unsigned)port);
           }
           found = true;
         }
@@ -1783,14 +2165,19 @@ bool timeSynced() {
   return time(nullptr) > 1700000000;
 }
 
-bool wsOpen() {
+bool wsOpenLink(Link& L, const char* path) {
+  size_t need = (&L == &alink) ? 60000 : 45000;
+  if (&L != &client && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < need) {
+    LOGF("[tls] %s bo qua: free=%uK\n", path, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    return false;
+  }
   wsFail = "Khong noi duoc\nCloudflare";
   String host = serverIp.substring(6);
   host.trim();
   while (host.endsWith("/")) host.remove(host.length() - 1);
   if (!host.length()) return false;
-  client.stop();
-  client.c = &client.tls;
+  L.stop();
+  L.c = &L.tls;
 #if TLS_VERIFY
   if (!rootca_crt_bundle_start || !rootca_crt_bundle_end) {
     wsFail = "Thieu goi\nchung chi TLS";
@@ -1801,47 +2188,68 @@ bool wsOpen() {
     return false;
   }
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-  client.tls.setCACertBundle(rootca_crt_bundle_start, rootca_crt_bundle_end - rootca_crt_bundle_start);
+  L.tls.setCACertBundle(rootca_crt_bundle_start, rootca_crt_bundle_end - rootca_crt_bundle_start);
 #else
-  client.tls.setCACertBundle(rootca_crt_bundle_start);
+  L.tls.setCACertBundle(rootca_crt_bundle_start);
 #endif
 #else
-  client.tls.setInsecure();
+  L.tls.setInsecure();
 #endif
-  if (!client.tls.connect(host.c_str(), 443, 8000)) return false;
-  client.tls.printf("GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+  if (!L.tls.connect(host.c_str(), 443, 8000)) {
+    char le[40] = "";
+    L.tls.lastError(le, sizeof(le));
+    LOGF("[tls] %s loi: %s free=%uK blk=%uK\n", path, le[0] ? le : "?",
+         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    if (&L == &client) {
+      snprintf(wsMsg, sizeof(wsMsg), "TLS loi: %.30s\nheap %uK", le[0] ? le : "khong ket noi",
+               (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+      wsFail = wsMsg;
+    }
+    return false;
+  }
+  L.tls.printf("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
                     "X-Key: %s\r\n%s\r\n",
-                    host.c_str(), AUTH_KEY, natReady ? "X-Native: 1\r\n" : "");
+                    path, host.c_str(), AUTH_KEY, (&L == &client && natReady) ? (animReady ? "X-Native: 1\r\nX-Anim: 1\r\n" : "X-Native: 1\r\n") : "");
   char first[40];
   int fl = 0, state = 0;
   bool firstDone = false;
   uint32_t t = millis();
   while (millis() - t < 8000 && state != 4) {
-    if (client.tls.available()) {
-      char ch = client.tls.read();
+    if (L.tls.available()) {
+      char ch = L.tls.read();
       t = millis();
       if (!firstDone) { if (ch == '\n') firstDone = true; else if (fl < 39) first[fl++] = ch; }
       if (ch == '\r') state = (state == 2) ? 3 : 1;
       else if (ch == '\n') state = (state == 1 || state == 3) ? state + 1 : 0;
       else state = 0;
     } else {
-      if (!client.tls.connected()) return false;
+      if (!L.tls.connected()) return false;
       delay(1);
     }
   }
   first[fl] = 0;
-  if (state != 4 || !strstr(first, " 101")) return false;
-  client.ws = true;
-  client.hbn = 0;
-  client.remain = 0;
-  client.drop = false;
+  if (state != 4 || !strstr(first, " 101")) {
+    if (&L == &client) {
+      snprintf(wsMsg, sizeof(wsMsg), "Server tra: %.28s", first[0] ? first : "(trong)");
+      wsFail = wsMsg;
+    }
+    return false;
+  }
+  L.ws = true;
+  L.hbn = 0;
+  L.remain = 0;
+  L.drop = false;
   return true;
 }
+
+bool wsOpen() { return wsOpenLink(client, "/ws"); }
 
 bool connectStream() {
   ctrlUp = false;
   if (!announced) { postStatus("Ket noi server..."); announced = true; }
+  for (int i = 0; i < 200 && (vlinkUp || alinkUp); i++) delay(10);
   client.stop();
   bool ok = false;
   wsMode = serverManual && serverIp.startsWith("wss://");
@@ -1863,7 +2271,7 @@ bool connectStream() {
     }
     client.plain.setNoDelay(true);
     client.plain.printf("GET /stream HTTP/1.0\r\nHost: ESP32S3\r\nX-Key: %s\r\n%s\r\n",
-                        AUTH_KEY, natReady ? "X-Native: 1\r\n" : "");
+                        AUTH_KEY, natReady ? (animReady ? "X-Native: 1\r\nX-Anim: 1\r\n" : "X-Native: 1\r\n") : "");
     if (!skipHeaders(client.plain)) { client.stop(); return false; }
   }
   announced = false;
@@ -1929,8 +2337,9 @@ void udpTask(void*) {
     uint32_t now = millis();
     if (ctrlUp && !wsMode && now - lastHello > 1000) {
       lastHello = now;
-      char hello[64];
+      char hello[80];
       int hl = snprintf(hello, sizeof(hello), "?%s", AUTH_KEY);
+      if (hl > (int)sizeof(hello) - 1) hl = sizeof(hello) - 1;
       aud.writeTo((const uint8_t*)hello, hl, IPAddress((uint32_t)serverAddr), UDP_PORT);
     }
 
@@ -1952,6 +2361,7 @@ void sleepNow(bool deep) {
   audioMode = false;
   uint8_t z = 0;
   xQueueOverwrite(brightQ, &z);
+  ctrlUp = false;
   delay(700);
   client.stop();
 
@@ -1987,6 +2397,119 @@ void sleepNow(bool deep) {
   wakeDisplay();
 }
 
+void vidTask(void*) {
+  for (;;) {
+    if (!wsMode || !ctrlUp || WiFi.status() != WL_CONNECTED) {
+      vlinkUp = false;
+      vTaskDelay(pdMS_TO_TICKS(300));
+      continue;
+    }
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    if (!ctrlUp) continue;
+    if (!wsOpenLink(vlink, "/wsv")) {
+      vlink.stop();
+      vTaskDelay(pdMS_TO_TICKS(15000));
+      continue;
+    }
+    vlinkUp = true;
+    uint8_t hdr[5];
+    while (ctrlUp && wsMode) {
+      if (!readNL(vlink, hdr, 5, 6000)) break;
+      char type = (char)hdr[0];
+      uint32_t len = ((uint32_t)hdr[1] << 24) | ((uint32_t)hdr[2] << 16) |
+                     ((uint32_t)hdr[3] << 8) | hdr[4];
+      if (type == 'H') continue;
+      if (type == 'T') {
+        if (!recvVideoOn(vlink, len)) break;
+        continue;
+      }
+      if (type == 'A') {
+        if (len < 8 || len > AMAX + 6 || !readNL(vlink, atmp2, len, 3000)) break;
+        uint16_t s = ((uint16_t)atmp2[0] << 8) | atmp2[1];
+        uint32_t off = ((uint32_t)atmp2[2] << 24) | ((uint32_t)atmp2[3] << 16) |
+                       ((uint32_t)atmp2[4] << 8) | atmp2[5];
+        audioIn(s, off, atmp2 + 6, (size_t)(len - 6) & ~(size_t)1);
+        continue;
+      }
+      if (type == 'Y') {
+        uint8_t b[2];
+        if (len != 2 || !readNL(vlink, b, 2, 3000)) break;
+        if ((((uint16_t)b[0] << 8) | b[1]) == curSess) aEnded = true;
+        continue;
+      }
+      if (len > (1u << 20) || !skipNL(vlink, len)) break;
+    }
+    vlink.stop();
+    vlinkUp = false;
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
+void audTask(void*) {
+  for (;;) {
+    if (!wsMode || !ctrlUp || !vlinkUp || WiFi.status() != WL_CONNECTED) {
+      alinkUp = false;
+      vTaskDelay(pdMS_TO_TICKS(300));
+      continue;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    if (!ctrlUp || !vlinkUp) continue;
+    if (!wsOpenLink(alink, "/wsa")) {
+      alink.stop();
+      vTaskDelay(pdMS_TO_TICKS(20000));
+      continue;
+    }
+    alinkUp = true;
+    uint8_t hdr[5];
+    while (ctrlUp && wsMode) {
+      if (!readNL(alink, hdr, 5, 6000)) break;
+      char type = (char)hdr[0];
+      uint32_t len = ((uint32_t)hdr[1] << 24) | ((uint32_t)hdr[2] << 16) |
+                     ((uint32_t)hdr[3] << 8) | hdr[4];
+      if (type == 'H') continue;
+      if (type == 'A') {
+        if (len < 8 || len > AMAX + 6 || !readNL(alink, atmp3, len, 3000)) break;
+        uint16_t s = ((uint16_t)atmp3[0] << 8) | atmp3[1];
+        uint32_t off = ((uint32_t)atmp3[2] << 24) | ((uint32_t)atmp3[3] << 16) |
+                       ((uint32_t)atmp3[4] << 8) | atmp3[5];
+        audioIn(s, off, atmp3 + 6, (size_t)(len - 6) & ~(size_t)1);
+        continue;
+      }
+      if (type == 'Y') {
+        uint8_t b[2];
+        if (len != 2 || !readNL(alink, b, 2, 3000)) break;
+        if ((((uint16_t)b[0] << 8) | b[1]) == curSess) aEnded = true;
+        continue;
+      }
+      bool bad = len > (1u << 20);
+      while (!bad && len) {
+        uint32_t c = len > AMAX ? AMAX : len;
+        if (!readNL(alink, atmp3, c, 3000)) bad = true;
+        len -= c;
+      }
+      if (bad) break;
+    }
+    alink.stop();
+    alinkUp = false;
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
+void startSideTasks() {
+  if (sideStarted) return;
+  sideStarted = true;
+  size_t blk = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  size_t fre = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  bool ok = fre >= 45000 && blk >= 17000;
+  if (!ok) return;
+  vskip = (uint8_t*)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
+  atmp2 = (uint8_t*)heap_caps_malloc(AMAX + 8, MALLOC_CAP_SPIRAM);
+  if (!vskip || !atmp2) return;
+  xTaskCreatePinnedToCore(vidTask, "vid", 10240, nullptr, 4, &vidTaskH, 0);
+  atmp3 = (uint8_t*)heap_caps_malloc(AMAX + 8, MALLOC_CAP_SPIRAM);
+  if (atmp3) xTaskCreatePinnedToCore(audTask, "aud", 8192, nullptr, 4, &audTaskH, 0);
+}
+
 void netTask(void*) {
   uint32_t downSince = 0, lastTry = 0;
   for (;;) {
@@ -2010,6 +2533,7 @@ void netTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(1500));
       continue;
     }
+    if (wsMode) startSideTasks();
 
     uint8_t hdr[5];
     char msgbuf[64];
@@ -2156,7 +2680,28 @@ void netTask(void*) {
         else natAtlas(lbuf, len);
         continue;
       }
-      if (type == 'U' || type == 'V' || type == 'u' || type == 'p') {
+      if (type == 'O' && natReady) {
+        if (len > LBUF_SZ || !readN(lbuf, len, 3000)) break;
+        ovSet(lbuf, len);
+        continue;
+      }
+      if (type == 'J' && natReady) {
+        if (len > LBUF_SZ || !readN(lbuf, len, 3000)) break;
+        natPatch(lbuf, len);
+        continue;
+      }
+      if (type == 'K' && natReady) {
+        if (len > NAT_RX || !readN(nRx, len, 3000)) break;
+        kbContent(nRx, len);
+        continue;
+      }
+      if ((type == 'k' || type == 'j') && natReady) {
+        if (len > LBUF_SZ || !readN(lbuf, len, 3000)) break;
+        if (type == 'k') kbState(lbuf, len);
+        else kbSug(lbuf, len);
+        continue;
+      }
+      if (type == 'U' || type == 'V' || type == 'u' || type == 'p' || type == 's') {
         if (len == 0 || len > UIMAX) break;
         int w = pickFreeUI();
         if (!readN(uiBuf[w], len, 3000)) break;
@@ -2166,11 +2711,9 @@ void netTask(void*) {
       if (type == 'D') {
         uint8_t v;
         if (len != 1 || !readN(&v, 1, 3000)) break;
-        bool on = v != 0;
-        if (on != serialLog) {
-          Serial.printf("[serial] in log %s\n", on ? "BAT" : "TAT");
-          serialLog = on;
-        }
+        serialLog = v != 0;
+        if (serialLog && !statsTaskH)
+          xTaskCreatePinnedToCore(statsTask, "stats", 4096, nullptr, 1, &statsTaskH, 1);
         continue;
       }
       if (type == 'Q') {
@@ -2190,90 +2733,9 @@ void netTask(void*) {
   }
 }
 
-void bootIntro() {
-  LGFX_Sprite cv(&tft);
-  cv.setBuffer(fb, SCR_W, SCR_H, 16);
-
-  const int cx = SCR_W / 2, cy = SCR_H / 2;
-  const uint32_t TOTAL = 2800;
-  const uint32_t T_LINE = 450;
-  const uint32_t T_OPEN = 900;
-  const uint32_t T_FADE = 300;
-  const char* TITLE = "ESP32-S3";
-
-  uint32_t t0 = millis();
-  for (;;) {
-    uint32_t t = millis() - t0;
-    if (t >= TOTAL) break;
-
-    cv.fillScreen(TFT_BLACK);
-
-    if (t < T_LINE) {
-      int w = SCR_W * t / T_LINE;
-      cv.fillRect(cx - w / 2, cy - 1, w, 2, TFT_WHITE);
-    } else {
-      int h = SCR_H;
-      if (t < T_OPEN) h = 2 + (SCR_H - 2) * (t - T_LINE) / (T_OPEN - T_LINE);
-      int top = cy - h / 2;
-      for (int y = top; y < top + h; y++) {
-        int b = 10 + 40 * y / SCR_H;
-        cv.drawFastHLine(0, y, SCR_W, cv.color565(0, b / 4, b));
-      }
-
-      if (t >= T_OPEN) {
-        uint32_t u = t - T_OPEN;
-
-        for (int i = 0; i < 3; i++) {
-          int r = (u / 7 + i * 45) % 150;
-          int br = 255 - r * 255 / 150;
-          cv.drawCircle(cx, cy - 8, r, cv.color565(0, br / 2, br));
-        }
-
-        int a = u < 500 ? (int)(u * 255 / 500) : 255;
-        cv.setFont(&fonts::Font4);
-        cv.setTextSize(1.6f);
-        cv.setTextDatum(middle_center);
-        cv.setTextColor(cv.color565(0, a * 200 / 255, a));
-        cv.drawString(TITLE, cx, cy - 12);
-
-        if (u > 600) {
-          int sx = (int)((u - 600) * (SCR_W + 60) / 900) - 30;
-          cv.setClipRect(sx - 12, 0, 24, SCR_H);
-          cv.setTextColor(TFT_WHITE);
-          cv.drawString(TITLE, cx, cy - 12);
-          cv.clearClipRect();
-        }
-
-        cv.setFont(&fonts::Font2);
-        cv.setTextSize(1);
-        cv.setTextColor(cv.color565(160, 190, 255));
-        cv.drawString("Dang khoi dong...", cx, SCR_H - 38);
-
-        int bw = 200, bx = cx - bw / 2, by = SCR_H - 22;
-        int fill = bw * u / (TOTAL - T_OPEN - T_FADE);
-        if (fill > bw) fill = bw;
-        cv.drawRoundRect(bx, by, bw, 8, 4, TFT_WHITE);
-        if (fill > 4) cv.fillRoundRect(bx + 1, by + 1, fill - 2, 6, 3, cv.color565(0, 200, 255));
-      }
-    }
-
-    if (t > TOTAL - T_FADE) {
-      tft.setBrightness(200 * (TOTAL - t) / T_FADE);
-    }
-
-    cv.setTextDatum(top_left);
-    cv.pushSprite(0, 0);
-    delay(1);
-  }
-
-  tft.fillScreen(TFT_BLACK);
-  tft.setBrightness(200);
-  cv.deleteSprite();
-}
-
 uint16_t* allocFast(size_t bytes) {
-  uint16_t* p = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!p) p = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint16_t* p = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!p) p = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   return p;
 }
 
@@ -2347,7 +2809,6 @@ static bool chkPsram(char* d, size_t n) {
 }
 static bool chkAudio(char* d, size_t n) {
   audioOk = audioInit();
-  Serial.printf("[boot] audio=%s\n", audioOk ? "OK" : "FAIL");
   snprintf(d, n, " %ukHz", (unsigned)(AUDIO_RATE / 1000));
   return audioOk;
 }
@@ -2401,7 +2862,8 @@ void statsTask(void*) {
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(1000));
     uint32_t rx = stRx;
-    LOGF("[net] rx=%uKB/s rssi=%ddBm\n", (unsigned)((rx - lastRx) / 1024), WiFi.RSSI());
+    LOGF("[net] rx=%uKB/s rssi=%ddBm side=%d%d free=%uK blk=%uK\n", (unsigned)((rx - lastRx) / 1024), WiFi.RSSI(), (int)vlinkUp, (int)alinkUp,
+         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
     lastRx = rx;
     if (!active) continue;
     uint32_t shown = stShown, dec = stDecUs, drop = stDropped, lost = stFrameLost, gap = stAudioGap, rxd = stRxDrop;
@@ -2422,17 +2884,30 @@ void statsTask(void*) {
                   (unsigned)rxd, (unsigned)(rxd - lastRxDrop),
                   (int)clockMs());
     lastShown = shown; lastDec = dec; lastDrop = drop; lastLost = lost; lastGap = gap; lastRxDrop = rxd;
-    LOGF("[stack] disp=%u audio=%u keys=%u net=%u udp=%u\n",
-                  (unsigned)uxTaskGetStackHighWaterMark(dispTask),
-                  (unsigned)(audioTaskH ? uxTaskGetStackHighWaterMark(audioTaskH) : 0),
-                  (unsigned)uxTaskGetStackHighWaterMark(keysTaskH),
-                  (unsigned)uxTaskGetStackHighWaterMark(netTaskH),
-                  (unsigned)uxTaskGetStackHighWaterMark(udpTaskH));
   }
+}
+
+static void vizAlloc() {
+  atmp = (uint8_t*)heap_caps_malloc(AMAX + 8, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!atmp) atmp = (uint8_t*)heap_caps_malloc(AMAX + 8, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  float* f[5];
+  size_t n[5] = {VFFT, VFFT, VFFT, VFFT / 2, VFFT / 2};
+  bool ok = true;
+  for (int i = 0; i < 5; i++) {
+    f[i] = (float*)heap_caps_calloc(n[i], sizeof(float), caps);
+    if (!f[i]) ok = false;
+  }
+  int16_t* r = (int16_t*)heap_caps_calloc(VRING, sizeof(int16_t), caps);
+  if (!r) ok = false;
+  if (!ok) return;
+  vRe = f[0]; vIm = f[1]; vWin = f[2]; vCos = f[3]; vSin = f[4];
+  vizRing = r;
 }
 
 void setup() {
   Serial.begin(115200);
+  vizAlloc();
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
   analogSetAttenuation(ADC_11db);
@@ -2493,9 +2968,8 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_A), encISR, CHANGE);
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_B), encISR, CHANGE);
 
-  xTaskCreatePinnedToCore(netTask, "net", 20480, nullptr, 3, &netTaskH, 0);
-  xTaskCreatePinnedToCore(udpTask, "udp", 4096, nullptr, 4, &udpTaskH, 0);
-  xTaskCreatePinnedToCore(statsTask, "stats", 4096, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 3, &netTaskH, 0);
+  xTaskCreatePinnedToCore(udpTask, "udp", 3072, nullptr, 4, &udpTaskH, 0);
 }
 
 void loop() {
