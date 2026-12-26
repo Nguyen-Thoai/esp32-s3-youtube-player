@@ -45,7 +45,7 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 ## ✨ Features
 
 **Playback**
-- Watch YouTube at 320×170: search, or paste a video or playlist link (up to 100 items).
+- Watch YouTube in landscape (320×170) or portrait (170×320): search, or paste a video or playlist link (up to 100 items).
 - **Music mode**: audio only at 44.1 kHz, album art and a 32-bar spectrum visualizer computed on the board. Music can keep playing while you browse.
 - **Live radio** (VOV stations by default, editable in `RADIO_data.json`). Dropped streams reconnect automatically.
 - Queue (kept after restart), favorites, history, saved playlists (up to 30), "For you" recommendations, channel pages.
@@ -54,8 +54,9 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 - Automatic skipping of sponsor, self-promo and interaction-reminder segments (SponsorBlock); music mode also skips non-music sections.
 
 **Device**
-- Idle **clock screen** with 7 pages: clock with lunar calendar, 6-day weather, month calendar, PC stats, news reader, gold and FX rates, photo frame.
-- Status bar with time, WiFi signal and battery (a bolt icon when on USB power).
+- Idle **clock screen** with 8 pages: clock with lunar calendar, 6-day weather, month calendar, PC stats, news reader, gold and FX rates, photo frame, your own video clips.
+- **Screen rotation** (0°, 90°, 180°, 270°) with dedicated portrait layouts (section 8.7).
+- Status bar with WiFi signal and battery (a bolt icon when on USB power), plus the time on most screens.
 - Web control page for phone or PC, protected by a PIN, with QR code login.
 - Optional **remote use over the internet** through a Cloudflare Tunnel (section 11).
 - Menus scroll smoothly on the board itself.
@@ -64,7 +65,7 @@ A small YouTube player, internet radio and desk clock. A Python server on your P
 
 ## 🔧 How It Works
 
-- The server uses `yt-dlp` to get stream URLs and `ffmpeg` to convert them to MJPEG 320×170 (source up to 480p; 8, 16 or 24 fps depending on the quality setting, 16 may run at 15). If the direct link fails, it falls back to piping through `yt-dlp`.
+- The server uses `yt-dlp` to get stream URLs and `ffmpeg` to convert them to MJPEG at the current screen size, 320×170 or 170×320 (source up to 480p; 8, 16 or 24 fps depending on the quality setting, 16 may run at 15). If the direct link fails, it falls back to piping through `yt-dlp`.
 - **On the local network**, video travels over UDP: each JPEG frame is split into 1200-byte packets. The board reassembles them and decodes them in software (JPEGDEC). Audio (PCM, 16 kHz for video, 44.1 kHz for music and radio), UI and control messages travel over TCP.
 - **Through a Cloudflare Tunnel** (`wss://` address), everything travels over WebSocket on TCP. When the board has enough free RAM it opens separate channels for video and audio.
 - The board has a 1.5 MB audio buffer and a 4 MB video buffer.
@@ -146,10 +147,10 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Running the Server
 
-**Security key:** `AUTH_KEY = "..."` near the top of `server.py` and of `src/main.cpp` must be **identical**. The key in this repository is public, so **replace it with your own** (up to 62 characters) in both files. To generate one:
+**Security key:** `AUTH_KEY = "..."` near the top of `server.py` and of `src/main.cpp` must be **identical**. The key in this repository is public, so **replace it with your own** in both files. Use up to 64 characters. To generate one:
 
 ```
-python -c "import secrets; print(secrets.token_hex(24))"
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
 Put `server.py` in a folder (e.g. `C:\Main`), open a command window there and run:
@@ -193,10 +194,10 @@ The board settings and libraries (LovyanGFX, JPEGDEC, WiFiManager) are defined i
 2. On your phone, connect to the **`ESP32_S3`** network (no password).
 3. The setup page opens by itself, or go to `192.168.4.1`.
 4. Choose **Configure WiFi**, pick your 2.4 GHz network and enter the password.
-5. Leave **IP server** empty for auto-discovery. Fill it in only if discovery fails or you use a tunnel. Accepted values: an IP or host name **without a port** (e.g. `192.168.1.5`), or a `wss://` address for Cloudflare (section 11). A manual entry turns discovery off.
+5. Leave **IP server** empty for auto-discovery. Fill it in only if discovery fails or you use a tunnel. Accepted values: an IP or host name such as `192.168.1.5` (no port other than `:8080`), or a Cloudflare address starting with `wss://` or `https://` (section 11). A manual entry turns discovery off; clearing the field turns it back on.
 6. Click **Save**. The board connects.
 
-**To set up again:** hold the encoder while powering on or resetting, and keep holding about 1.5 seconds. The setup page also opens after WiFi has been lost for more than 60 seconds.
+**To set up again:** hold the encoder while powering on or resetting, and keep holding about 1.5 seconds. The setup page also opens after WiFi has been lost for more than 60 seconds (`PORTAL_AFTER_MS` in `src/main.cpp`).
 
 ## 7. First Boot
 
@@ -313,12 +314,15 @@ It opens after 5 minutes without activity (paused playback is stopped and can be
 | 5 | News (hold + rotate: next set; changes every 10 s) |
 | 6 | SJC gold (bars and rings, with price change arrow) and Vietcombank rates (USD, EUR, JPY, CNY) |
 | 7 | Photo frame (hold + rotate: next photo) |
+| 8 | Video clips you uploaded, played in a loop with sound (hold + rotate: previous / next clip) |
 
 **Reading news (page 5):** click to enter selection, rotate to choose, click to read, rotate to scroll, click to go back. Hold + rotate left or BACK goes back one level.
 
 The default city is **TP. Hồ Chí Minh**. Change it in **Cài đặt → Địa điểm thời tiết**.
 
-**Photos:** on the web **Ảnh** tab, choose a picture, drag and zoom it in the preview (which matches the device screen), then **Lưu vào khung ảnh**. **Vừa khung** fits the whole picture, **Lấp đầy** fills the screen. Up to 100 photos, stored in `Picture_data/`; delete them from the same tab.
+**Photos:** on the web **Ảnh** tab, choose a picture, drag and zoom it in the preview, then **Lưu vào khung ảnh**. **Vừa khung** fits the whole picture, **Lấp đầy** fills the screen. A tall picture is saved as 170×320 and a wide one as 320×170, so each looks best with the screen turned the same way. Up to 100 photos, stored in `Picture_data/`; delete them from the same tab.
+
+**Video clips:** added and deleted on the same tab, with the same framing preview, then **Lưu video**. Up to 20 clips of at most 500 MB per upload. The server converts them with `ffmpeg` and stores them in `Videos_data/`. They play at 15 fps.
 
 **Radio stations** are stored in `RADIO_data.json`:
 
@@ -346,6 +350,7 @@ A dropped stream is retried up to 3 times.
 | | Cân bằng âm lượng (normalize) | **On**, Off |
 | | Hẹn giờ tắt (sleep timer) | **Off**, 15, 30, 60, 90, 120 min (then screen off) |
 | Screen | Độ sáng (brightness) | 10–100% |
+| | Xoay màn hình (rotation) | **0°**, 90°, 180°, 270° |
 | | Tự giảm sáng (auto dim) | Off, **1**, 5, 10 min (not while watching video) |
 | | Hiệu ứng (menu animation) | **On**, Off |
 | | Hiệu ứng nhạc (visualizer) | **On**, Off |
@@ -358,9 +363,19 @@ A dropped stream is retried up to 3 times.
 | | Xóa lịch sử xem | Clear history |
 | | Thông tin | Address and configuration |
 
-Battery auto-off works on the clock screen only, and not on the PC stats or photo pages or while reading news. Mode and quality set here apply from the next video; switching from the Now playing menu or the web is immediate.
+Battery auto-off works on the clock screen only, and not on the PC stats, photo or video pages or while reading news. Mode and quality set here apply from the next video; switching from the Now playing menu or the web is immediate.
 
 **Debug log:** when on, the board prints status to the serial monitor (115200 baud) and the server prints playback details to its console. Leave it off in normal use.
+
+### 8.7. Portrait mode
+
+Choose **Cài đặt → Xoay màn hình**. 0° and 180° are landscape; 90° and 270° are portrait. The choice is kept after a restart.
+
+In portrait:
+
+- The home screen uses 2 columns instead of 4.
+- A landscape video plays in a strip near the top, with title, progress bar and the next two items below.
+- A vertical video (such as Shorts) fills the screen; the bar appears on pause or after an action.
 
 ## 9. Troubleshooting
 
@@ -380,6 +395,8 @@ Battery auto-off works on the clock screen only, and not on the PC stats or phot
 | Black screen or `[FAIL] Memory` | Keep the PSRAM lines in `platformio.ini` and check the board has OPI PSRAM |
 | Encoder direction reversed | Swap CLK and DT |
 | One click moves two steps | Change `#define ENC_STEPS 2` to `4` and flash again |
+| Picture is upside down or sideways | **Cài đặt → Xoay màn hình** |
+| Changed router or WiFi password | Hold the encoder while powering on (section 6), or wait 60 seconds |
 | Weather, news or rates empty | Check the PC's internet |
 | No QR code / no PC stats | `pip install qrcode psutil`, restart the server |
 | Need more detail on a problem | Turn on **Cài đặt → Nhật ký** and read the serial monitor and server window |
@@ -412,7 +429,7 @@ cloudflared tunnel --url http://localhost:8080
 ```
 
 2. It prints an address like `https://abc-def.trycloudflare.com`. Keep this window open together with `server.py`.
-3. In the board's WiFi setup (section 6), enter it in **IP server** as `wss://abc-def.trycloudflare.com`.
+3. In the board's WiFi setup (section 6), enter it in **IP server**. You can paste the `https://` address as it is, or write it as `wss://abc-def.trycloudflare.com`.
 4. Save. The board now connects through the tunnel. The same `https://` address opens the web control page from anywhere.
 
 Things to know:
@@ -441,7 +458,8 @@ Project folder
 ├── run.bat              (optional)
 ├── ESP32S3_data.json    (auto: favorites, history, queue, playlists, settings, PIN)
 ├── RADIO_data.json      (auto: radio stations)
-└── Picture_data/        (auto: photos)
+├── Picture_data/        (auto: photos)
+└── Videos_data/         (auto: video clips)
 ```
 
 <div align="center">
@@ -501,7 +519,7 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 ## ✨ Tính năng
 
 **Phát nội dung**
-- Xem YouTube ở 320×170: tìm kiếm, hoặc dán link video / playlist (tối đa 100 bài).
+- Xem YouTube ở màn ngang (320×170) hoặc màn dọc (170×320): tìm kiếm, hoặc dán link video / playlist (tối đa 100 bài).
 - **Chế độ nhạc**: chỉ phát tiếng 44.1 kHz, có ảnh bìa và hiệu ứng phổ 32 cột do board tự tính. Nhạc có thể phát nền trong khi duyệt menu.
 - **Radio trực tiếp** (mặc định là các đài VOV, sửa được trong `RADIO_data.json`). Luồng bị ngắt sẽ tự nối lại.
 - Hàng đợi (giữ lại sau khi khởi động lại), yêu thích, lịch sử, lưu playlist (tối đa 30), "Dành cho bạn", xem video của kênh.
@@ -510,8 +528,9 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 - Tự bỏ qua đoạn tài trợ, tự quảng cáo, kêu gọi like/đăng ký (SponsorBlock); chế độ nhạc bỏ cả đoạn không phải nhạc.
 
 **Thiết bị**
-- **Màn hình đồng hồ** 7 trang: giờ và lịch âm, thời tiết 6 ngày, lịch tháng, thông số PC, đọc tin tức, giá vàng và tỷ giá, khung ảnh.
-- Thanh trạng thái hiện giờ, sóng WiFi và pin (có biểu tượng tia sét khi cắm USB).
+- **Màn hình đồng hồ** 8 trang: giờ và lịch âm, thời tiết 6 ngày, lịch tháng, thông số PC, đọc tin tức, giá vàng và tỷ giá, khung ảnh, video của riêng bạn.
+- **Xoay màn hình** (0°, 90°, 180°, 270°), có bố cục riêng cho màn dọc (mục 8.7).
+- Thanh trạng thái hiện sóng WiFi và pin (có biểu tượng tia sét khi cắm USB), kèm giờ ở hầu hết màn hình.
 - Trang điều khiển web cho điện thoại / PC, bảo vệ bằng mã PIN, đăng nhập nhanh bằng mã QR.
 - Tùy chọn **dùng từ xa qua internet** bằng Cloudflare Tunnel (mục 11).
 - Menu cuộn mượt ngay trên board.
@@ -520,7 +539,7 @@ Máy xem YouTube, nghe radio và đồng hồ để bàn cỡ nhỏ. Server Pyth
 
 ## 🔧 Cách hoạt động
 
-- Server dùng `yt-dlp` lấy link stream và `ffmpeg` chuyển sang MJPEG 320×170 (nguồn tối đa 480p; 8, 16 hoặc 24 fps tùy mức chất lượng, mức 16 có thể chạy 15). Nếu link trực tiếp lỗi, server chuyển sang đọc qua pipe của `yt-dlp`.
+- Server dùng `yt-dlp` lấy link stream và `ffmpeg` chuyển sang MJPEG đúng cỡ màn hình đang dùng, 320×170 hoặc 170×320 (nguồn tối đa 480p; 8, 16 hoặc 24 fps tùy mức chất lượng, mức 16 có thể chạy 15). Nếu link trực tiếp lỗi, server chuyển sang đọc qua pipe của `yt-dlp`.
 - **Trong mạng nội bộ**, hình truyền qua UDP: mỗi khung JPEG được chia thành gói 1200 byte. Board ghép lại và giải mã bằng phần mềm (JPEGDEC). Tiếng (PCM 16 kHz cho video, 44.1 kHz cho nhạc và radio), giao diện và lệnh điều khiển truyền qua TCP.
 - **Qua Cloudflare Tunnel** (địa chỉ `wss://`), mọi thứ đi qua WebSocket trên TCP. Khi còn đủ RAM, board mở thêm kênh riêng cho hình và tiếng.
 - Board có bộ đệm tiếng 1.5 MB và bộ đệm hình 4 MB.
@@ -602,10 +621,10 @@ pip install -U "yt-dlp[default]" pillow numpy psutil qrcode
 
 ## 4. Chạy server
 
-**Khóa bảo mật:** dòng `AUTH_KEY = "..."` ở đầu `server.py` và đầu `src/main.cpp` phải **giống hệt nhau**. Khóa trong repo này là công khai, nên **hãy thay bằng khóa của riêng bạn** (tối đa 62 ký tự) ở cả hai file. Cách tạo khóa:
+**Khóa bảo mật:** dòng `AUTH_KEY = "..."` ở đầu `server.py` và đầu `src/main.cpp` phải **giống hệt nhau**. Khóa trong repo này là công khai, nên **hãy thay bằng khóa của riêng bạn** ở cả hai file. Dùng tối đa 64 ký tự. Cách tạo khóa:
 
 ```
-python -c "import secrets; print(secrets.token_hex(24))"
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
 Đặt `server.py` vào một thư mục (ví dụ `C:\Main`), mở cửa sổ lệnh tại đó và chạy:
@@ -649,10 +668,10 @@ Cấu hình board và thư viện (LovyanGFX, JPEGDEC, WiFiManager) đã khai b�
 2. Trên điện thoại, kết nối mạng **`ESP32_S3`** (không mật khẩu).
 3. Trang cấu hình tự mở, hoặc truy cập `192.168.4.1`.
 4. Chọn **Configure WiFi**, chọn mạng 2.4 GHz và nhập mật khẩu.
-5. Để trống **IP server** để board tự tìm PC. Chỉ điền khi tự tìm không được hoặc khi dùng tunnel. Giá trị hợp lệ: IP hoặc tên miền **không kèm cổng** (ví dụ `192.168.1.5`), hoặc địa chỉ `wss://` của Cloudflare (mục 11). Đã nhập tay thì board không tự tìm nữa.
+5. Để trống **IP server** để board tự tìm PC. Chỉ điền khi tự tìm không được hoặc khi dùng tunnel. Giá trị hợp lệ: IP hoặc tên miền như `192.168.1.5` (không kèm cổng nào khác `:8080`), hoặc địa chỉ Cloudflare bắt đầu bằng `wss://` hay `https://` (mục 11). Đã nhập tay thì board không tự tìm nữa; xóa trống ô này thì board tự tìm lại.
 6. Bấm **Save**. Board sẽ kết nối.
 
-**Cài lại:** giữ núm khi bật nguồn hoặc reset, giữ khoảng 1.5 giây. Trang cấu hình cũng tự mở khi mất WiFi quá 60 giây.
+**Cài lại:** giữ núm khi bật nguồn hoặc reset, giữ khoảng 1.5 giây. Trang cấu hình cũng tự mở khi mất WiFi quá 60 giây (`PORTAL_AFTER_MS` trong `src/main.cpp`).
 
 ## 7. Khởi động
 
@@ -769,12 +788,15 @@ Tự mở sau 5 phút không thao tác (bài đang tạm dừng sẽ bị dừng
 | 5 | Tin tức (giữ + xoay: nhóm tin khác; tự đổi mỗi 10 giây) |
 | 6 | Giá vàng SJC (miếng và nhẫn, có mũi tên tăng giảm) và tỷ giá Vietcombank (USD, EUR, JPY, CNY) |
 | 7 | Khung ảnh (giữ + xoay: ảnh khác) |
+| 8 | Video bạn tải lên, phát lặp có tiếng (giữ + xoay: video trước / sau) |
 
 **Đọc tin (trang 5):** bấm để vào chế độ chọn, xoay chọn tin, bấm để đọc, xoay để cuộn, bấm để quay lại. Giữ + xoay trái hoặc BACK để lùi một cấp.
 
 Thành phố mặc định là **TP. Hồ Chí Minh**, đổi tại **Cài đặt → Địa điểm thời tiết**.
 
-**Khung ảnh:** trên web mở tab **Ảnh**, chọn ảnh, kéo và phóng to trong khung xem trước (đúng tỉ lệ màn hình thiết bị), rồi **Lưu vào khung ảnh**. **Vừa khung** hiện trọn bức ảnh, **Lấp đầy** phủ kín màn hình. Tối đa 100 ảnh, lưu trong `Picture_data/`, xóa ảnh ngay tại tab này.
+**Khung ảnh:** trên web mở tab **Ảnh**, chọn ảnh, kéo và phóng to trong khung xem trước, rồi **Lưu vào khung ảnh**. **Vừa khung** hiện trọn bức ảnh, **Lấp đầy** phủ kín màn hình. Ảnh đứng được lưu cỡ 170×320, ảnh ngang cỡ 320×170, nên đẹp nhất khi màn hình xoay cùng chiều. Tối đa 100 ảnh, lưu trong `Picture_data/`, xóa ảnh ngay tại tab này.
+
+**Video:** thêm và xóa cũng ở tab này, canh khung tương tự rồi bấm **Lưu video**. Tối đa 20 video, mỗi lần tải lên không quá 500 MB. Server chuyển đổi bằng `ffmpeg` và lưu trong `Videos_data/`. Video phát ở 15 fps.
 
 **Đài radio** lưu trong `RADIO_data.json`:
 
@@ -802,6 +824,7 @@ Luồng bị ngắt sẽ được nối lại tối đa 3 lần.
 | | Cân bằng âm lượng | **Bật**, Tắt |
 | | Hẹn giờ tắt | **Tắt**, 15, 30, 60, 90, 120 phút (hết giờ thì tắt màn hình) |
 | Màn hình | Độ sáng | 10–100% |
+| | Xoay màn hình | **0°**, 90°, 180°, 270° |
 | | Tự giảm sáng | Tắt, **1**, 5, 10 phút (không giảm khi đang xem video) |
 | | Hiệu ứng | **Bật**, Tắt |
 | | Hiệu ứng nhạc | **Bật**, Tắt |
@@ -814,9 +837,19 @@ Luồng bị ngắt sẽ được nối lại tối đa 3 lần.
 | | Xóa lịch sử xem | Xóa lịch sử |
 | | Thông tin | Địa chỉ và cấu hình |
 
-Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ trang thông số PC, khung ảnh và khi đang đọc tin. Chế độ và chất lượng chỉnh tại đây áp dụng từ video sau; chuyển từ menu Đang phát hoặc web thì áp dụng ngay.
+Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ trang thông số PC, khung ảnh, video và khi đang đọc tin. Chế độ và chất lượng chỉnh tại đây áp dụng từ video sau; chuyển từ menu Đang phát hoặc web thì áp dụng ngay.
 
 **Nhật ký:** khi bật, board in trạng thái ra serial monitor (115200 baud) và server in chi tiết phát ra cửa sổ lệnh. Dùng bình thường thì nên tắt.
+
+### 8.7. Màn hình dọc
+
+Vào **Cài đặt → Xoay màn hình**. 0° và 180° là màn ngang; 90° và 270° là màn dọc. Lựa chọn được giữ sau khi khởi động lại.
+
+Ở màn dọc:
+
+- Màn hình chính xếp 2 cột thay vì 4.
+- Video ngang phát ở dải gần phía trên, bên dưới là tên bài, thanh tiến trình và hai bài tiếp theo.
+- Video dọc (như Shorts) phủ kín màn hình; thanh thông tin hiện khi tạm dừng hoặc sau khi thao tác.
 
 ## 9. Khắc phục sự cố
 
@@ -836,6 +869,8 @@ Tự tắt khi dùng pin chỉ hoạt động ở màn hình đồng hồ, trừ
 | Màn hình đen hoặc `[FAIL] Memory` | Giữ nguyên các dòng PSRAM trong `platformio.ini` và kiểm tra board có OPI PSRAM |
 | Xoay bị ngược chiều | Đổi dây CLK và DT |
 | Một nấc xoay nhảy hai mục | Đổi `#define ENC_STEPS 2` thành `4` rồi nạp lại |
+| Hình bị ngược hoặc nằm ngang | **Cài đặt → Xoay màn hình** |
+| Đổi router hoặc mật khẩu WiFi | Giữ núm khi bật nguồn (mục 6), hoặc chờ 60 giây |
 | Thời tiết, tin, tỷ giá trống | Kiểm tra internet của PC |
 | Không có mã QR / thông số PC | `pip install qrcode psutil`, chạy lại server |
 | Cần biết chi tiết lỗi | Bật **Cài đặt → Nhật ký** rồi xem serial monitor và cửa sổ server |
@@ -868,7 +903,7 @@ cloudflared tunnel --url http://localhost:8080
 ```
 
 2. Lệnh sẽ in ra địa chỉ dạng `https://abc-def.trycloudflare.com`. Giữ cửa sổ này mở cùng với `server.py`.
-3. Trong trang cài WiFi của board (mục 6), nhập vào **IP server** dưới dạng `wss://abc-def.trycloudflare.com`.
+3. Trong trang cài WiFi của board (mục 6), nhập vào **IP server**. Bạn có thể dán nguyên địa chỉ `https://`, hoặc viết dạng `wss://abc-def.trycloudflare.com`.
 4. Bấm Save. Board sẽ kết nối qua tunnel. Cũng địa chỉ `https://` đó mở được trang điều khiển web từ bất cứ đâu.
 
 Cần biết:
@@ -897,7 +932,8 @@ Thư mục dự án
 ├── run.bat              (tùy chọn)
 ├── ESP32S3_data.json    (tự tạo: yêu thích, lịch sử, hàng đợi, playlist, cài đặt, PIN)
 ├── RADIO_data.json      (tự tạo: danh sách đài)
-└── Picture_data/        (tự tạo: ảnh)
+├── Picture_data/        (tự tạo: ảnh)
+└── Videos_data/         (tự tạo: video)
 ```
 
 <div align="center">
