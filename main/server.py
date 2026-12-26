@@ -2219,7 +2219,7 @@ class Store:
                   "mode": "video", "resume": {}, "related": True,
                   "norm": True, "repeat": "off", "shuffle": False, "queue": [], "dim": 1,
                   "pin_on": True, "pin": "", "token": "", "sponsor": True, "anim": True,
-                  "viz": True, "playlists": [], "serial": False}
+                  "viz": True, "playlists": [], "serial": False, "telex": True}
         self._timer = None
         self._lock = threading.Lock()
         try:
@@ -2678,12 +2678,98 @@ class PlaylistMenu(Menu):
             self.mark = now
 
 
+TELEX_TONES = {"s": "\u0301", "f": "\u0300", "r": "\u0309", "x": "\u0303", "j": "\u0323"}
+TELEX_HAT = {"a": "â", "e": "ê", "o": "ô"}
+TELEX_W = {"a": "ă", "o": "ơ", "u": "ư"}
+SYLLABLE_RE = re.compile("(ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdđghklmnpqrstvx])?"
+                         "([aăâeêioôơuưy]+)(ch|ng|nh|[cmnpt])?")
+CODA_VOWELS = set("a ă â e ê i o ô ơ u ư y iê yê uâ uô ươ oa oă oe uê uy uyê oo".split())
+
+
+def _syllable(base):
+    m = SYLLABLE_RE.fullmatch(base)
+    return m if m and (not m.group(3) or m.group(2) in CODA_VOWELS) else None
+
+
+def _split_tone(word):
+    tone, out = "", []
+    for c in word:
+        d = unicodedata.normalize("NFD", c)
+        tone = next((m for m in d if m in TELEX_TONES.values()), tone)
+        out.append(unicodedata.normalize("NFC", "".join(m for m in d if m not in TELEX_TONES.values())))
+    return "".join(out), tone
+
+
+def _put_tone(base, tone):
+    m = _syllable(base)
+    if not tone or not m:
+        return base
+    vow, marked = m.group(2), [i for i, c in enumerate(m.group(2)) if c in "ăâêôơư"]
+    if marked:
+        i = marked[-1]
+    elif m.group(3):
+        i = len(vow) - 1
+    else:
+        i = 1 if len(vow) == 3 else 0
+    i += m.start(2)
+    return base[:i] + unicodedata.normalize("NFC", base[i] + tone) + base[i + 1:]
+
+
+def telex(text, key):
+    word = re.search(r"[^\W\d_]*$", text).group()
+    head = text[:len(text) - len(word)]
+    base, tone = _split_tone(word)
+    if not word or word != word.lower():
+        return text + key
+
+    def done(b, t=tone):
+        return head + _put_tone(b, t)
+
+    if key in TELEX_TONES or key == "z":
+        new = TELEX_TONES.get(key, "")
+        if tone and tone == new:
+            return head + base + key
+        if (new or tone) and _syllable(base):
+            return done(base, new)
+        return text + key
+    if key == "d":
+        if word == "d":
+            return head + "đ"
+        if word == "đ":
+            return head + "dd"
+    if key in TELEX_HAT:
+        if base[-1] == key and _syllable(base[:-1] + TELEX_HAT[key]):
+            return done(base[:-1] + TELEX_HAT[key])
+        if base[-1] == TELEX_HAT[key]:
+            return done(base[:-1] + key) + key
+    if key == "w":
+        half = "ưo" if "ưo" in base else "uơ" if "uơ" in base else ""
+        if half and _syllable(base.replace(half, "ươ")):
+            return done(base.replace(half, "ươ"))
+        if any(c in base for c in "ăơư"):
+            return done(base.translate(str.maketrans("ăơư", "aou"))) + key
+        if "uo" in base:
+            new = base.replace("uo", "ươ")
+        elif "ua" in base and "qua" not in base:
+            new = base.replace("ua", "ưa")
+        else:
+            i = next((base.rfind(v) for v in "aou" if v in base), -1)
+            if base.startswith("qu") and base[i:i + 1] == "u":
+                i = -1
+            new = base if i < 0 else base[:i] + TELEX_W[base[i]] + base[i + 1:]
+        if new != base and _syllable(new):
+            return done(new)
+        return text + key
+    return done(base + key) if tone and _syllable(base + key) else text + key
+
+
 class Keyboard:
     ROWS = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl-"), list("zxcvbnm.,'")]
     SUG = len(ROWS) + 1
 
     def __init__(self, title="Tìm kiếm", ok="Tìm"):
         self.text, self.r, self.c = "", 1, 0
+        self.telex = True
         self.title = title
         self.sug = []
         self.FUNC = [("Cách", "SPACE"), ("Xóa", "DEL"), (ok, "OK"), ("Hủy", "ESC")]
@@ -2737,7 +2823,11 @@ class Keyboard:
             else:
                 return code
         else:
-            self.add(self.ROWS[self.r][self.c])
+            ch = self.ROWS[self.r][self.c]
+            if self.telex and len(self.text) < 60:
+                self.text = telex(self.text, ch)
+            else:
+                self.add(ch)
         return None
 
 
@@ -4082,6 +4172,7 @@ class App:
         with self.lock:
             self.kb = Keyboard()
             self.kb.text = self.draft
+            self.kb.telex = self.store.d.get("telex", True)
             self.kb.set_suggestions(self._local_suggest(self.draft))
             self.view = "kbd"
             self._publish_kbd()
@@ -4583,6 +4674,8 @@ class App:
             Entry("Đổi ảnh", f"< {photo_sec_label(s)} >",
                   adj=lambda d: photo_sec_adj(self, d), icon="gear"),
             H("Hệ thống"),
+            Entry("Gõ tiếng Việt", "< Telex >" if s.get("telex", True) else "< Tắt >",
+                  adj=cycle("telex", [True, False]), icon="gear"),
             Entry("Kết nối", "Internet" if self.disp.tcp_video else "LAN", icon="web"),
             Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
             Entry("Mã PIN web", f"< {s['pin']} >" if s.get("pin_on", True) else "< Tắt >",
