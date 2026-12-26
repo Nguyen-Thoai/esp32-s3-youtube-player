@@ -89,7 +89,7 @@ struct Assembly {
 
 typedef bool (*CheckFn)(char*, size_t);
 
-int NAT_H_MAX = 720, NAT_HDR_H = 31;
+int NAT_H_MAX = 800, NAT_HDR_H = 31;
 const int NAT_ITEMS = 64;
 struct NItem { uint16_t x, y, w, h, scroll; };
 struct NMenu {
@@ -852,8 +852,8 @@ bool natInit() {
   kSugB = (uint16_t*)allocBig((size_t)170 * 72 * 2);
   kA = (uint16_t*)allocBig((size_t)320 * 101 * 2);
   kB = (uint16_t*)allocBig((size_t)320 * 101 * 2);
-  nA = (uint16_t*)allocBig((size_t)320 * 720 * 2);
-  nB = (uint16_t*)allocBig((size_t)320 * 720 * 2);
+  nA = (uint16_t*)allocBig((size_t)320 * 800 * 2);
+  nB = (uint16_t*)allocBig((size_t)320 * 800 * 2);
   nHdr = (uint16_t*)allocBig((size_t)320 * 31 * 2);
   progBase = (uint16_t*)allocBig((size_t)320 * PROG_H * 2);
   atlas = (uint16_t*)allocBig((size_t)8 * 11 * 16 * 2);
@@ -869,7 +869,7 @@ static void setGeometry(uint8_t rot) {
   SCR_W = p ? 170 : 320;
   SCR_H = p ? 320 : 170;
   NAT_HDR_H = p ? 49 : 31;
-  NAT_H_MAX = p ? 1280 : 720;
+  NAT_H_MAX = p ? 1280 : 800;
   PROG_Y0 = p ? 253 : 133;
   PROG_X0 = p ? 10 : 12;
   PROG_X1 = p ? 160 : 308;
