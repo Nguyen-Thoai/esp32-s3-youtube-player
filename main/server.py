@@ -1326,7 +1326,7 @@ def render_power_off(phase=0.0, arc=True):
     return cv.done()
 
 
-NAT_MAX_H = 720
+NAT_MAX_H = 800
 NAT_MAX_ITEMS = 64
 NAT_MAX_BYTES = 230000
 
@@ -4674,9 +4674,9 @@ class App:
             Entry("Đổi ảnh", f"< {photo_sec_label(s)} >",
                   adj=lambda d: photo_sec_adj(self, d), icon="gear"),
             H("Hệ thống"),
+            Entry("Kết nối", "Internet" if self.disp.tcp_video else "LAN", icon="web"),
             Entry("Gõ tiếng Việt", "< Telex >" if s.get("telex", True) else "< Tắt >",
                   adj=cycle("telex", [True, False]), icon="gear"),
-            Entry("Kết nối", "Internet" if self.disp.tcp_video else "LAN", icon="web"),
             Entry("Địa điểm thời tiết", f"< {CITIES[self.city()][0]} >", adj=city, icon="web"),
             Entry("Mã PIN web", f"< {s['pin']} >" if s.get("pin_on", True) else "< Tắt >",
                   adj=self._pin_adj, icon="web"),
@@ -4730,8 +4730,9 @@ class App:
     def _about(self):
         p = self.preset()
         mode = "Nhạc (44.1 kHz)" if self.store.d.get("mode") == "music" else "Video"
+        net = "Internet" if self.disp.tcp_video else "LAN"
         self.show_message("Thông tin", f"Web: {self.web_url.replace('https://', '').replace('http://', '')}\n"
-                                       f"Chế độ: {mode}\nChất lượng: {p[0]} · {p[1]}p")
+                                       f"Chế độ: {mode} · {net}\nChất lượng: {p[0]} · {p[1]}p")
 
     def _pm_entries(self):
         if is_radio(self.cur):
@@ -7071,7 +7072,7 @@ def set_geometry(rot):
     global W, H, NAT_MAX_H, KB_TOP_H, KB_SUG_Y, KB_SUG_H, KB_KEYS_Y, KB_KEYS_H, HUD_Y, HUD_H, NEWS_VIS
     p = bool(rot & 1)
     W, H = (170, 320) if p else (320, 170)
-    NAT_MAX_H = 1280 if p else 720
+    NAT_MAX_H = 1280 if p else 800
     KB_TOP_H, KB_SUG_Y, KB_SUG_H, KB_KEYS_Y = (78, 78, 72, 150) if p else (48, 48, 21, 69)
     KB_KEYS_H = H - KB_KEYS_Y
     HUD_Y, HUD_H = (124, 196) if p else (128, 42)
