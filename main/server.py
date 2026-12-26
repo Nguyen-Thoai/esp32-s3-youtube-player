@@ -163,8 +163,8 @@ CITIES = [
 ]
 CITY_DEFAULT = "TP. Hồ Chí Minh"
 FORECAST_DAYS = 6
-CLOCK_PAGES = 7
-PAGE_CLOCK, PAGE_WEATHER, PAGE_CALENDAR, PAGE_PC, PG_NEWS, PG_MONEY, PG_PHOTO = range(CLOCK_PAGES)
+CLOCK_PAGES = 8
+PAGE_CLOCK, PAGE_WEATHER, PAGE_CALENDAR, PAGE_PC, PG_NEWS, PG_MONEY, PG_PHOTO, PG_VIDEO = range(CLOCK_PAGES)
 RADIO_FILE = Path(__file__).with_name("RADIO_data.json")
 RADIO_TIMEOUT = 20.0
 RADIO_RETRIES = 3
@@ -507,6 +507,9 @@ def _cached(key):
     return None
 
 
+VERTICAL = {}
+
+
 def resolve_stream(vid, h):
     key = (vid, h)
     got = _cached(key)
@@ -524,6 +527,10 @@ def resolve_stream(vid, h):
         fmts = info.get("requested_formats") or [info]
         vf = next((x for x in fmts if x.get("url") and x.get("vcodec") not in (None, "none")), fmts[0])
         af = next((x for x in fmts if x.get("url") and x.get("acodec") not in (None, "none")), None)
+
+        size = (vf.get("width") or info.get("width"), vf.get("height") or info.get("height"))
+        if all(size):
+            cache_put(VERTICAL, vid, size[0] < size[1], 200)
 
         def hdr_of(f):
             headers = f.get("http_headers") or info.get("http_headers") or {}
@@ -730,7 +737,8 @@ def layer_payload(lid, x, y, img):
 
 
 class Canvas:
-    def __init__(self, w=W, h=H, bg=BG):
+    def __init__(self, w=None, h=None, bg=BG):
+        w, h = w or W, h or H
         self.w, self.h = w, h
         self.big = Image.new("RGB", (w * 2, h * 2), bg)
         self.bd = ImageDraw.Draw(self.big, "RGBA")
@@ -898,13 +906,14 @@ def draw_battery(cv, right, y):
 
 NET = [0]
 RSSI = [0, 0.0]
+WIFI_HYST = 3
 
 
 def device_online():
     return time.time() - RSSI[1] < 8
 
 
-def draw_status(cv):
+def draw_status(cv, at_clock=True):
     bw = draw_battery(cv, W - 8, 7)
     right = W - 8 - (bw + 6 if bw else 0)
     cx, cy = right - 8, 18
@@ -916,6 +925,8 @@ def draw_status(cv):
     cv.bd.pieslice(box(4), 225, 315, fill=WHITE if NET[0] >= 1 else off)
     for level, r in ((2, 7.5), (3, 11)):
         cv.bd.arc(box(r), 225, 315, fill=WHITE if NET[0] >= level else off, width=5)
+    if not at_clock:
+        return cx - 8
     f = font(12, True)
     now = time.strftime("%H:%M")
     x = cx - 8 - 6 - tw(now, f)
@@ -962,7 +973,7 @@ def header(cv, title, right="", logo=False, chev=False, status=True):
 
 def toast_pill(cv, toast):
     f = font(13, True)
-    toast = fit(toast, f, W - 60)
+    toast = fit(toast, f, W - (60 if W > H else 24))
     w, h = int(tw(toast, f)) + 24, 25
     pill = Canvas(w, h, (0, 0, 0))
     pill.rr((0, 0, w - 1, h - 1), 12, fill=(0, 0, 0), outline=ACC)
@@ -1063,11 +1074,11 @@ def draw_row(cv, e, y, sel, editing=False):
                   outline=GOLD if sel and editing else None)
             cv.line([(px + 8, y + 8), (px + 5, y + 12), (px + 8, y + 16)], WHITE if sel else DIM, 1.5)
             cv.line([(W - 22, y + 8), (W - 19, y + 12), (W - 22, y + 16)], WHITE if sel else DIM, 1.5)
-            cv.text((px + 13, y + 4), sub, fs, WHITE)
+            cv.text((px + 13, y + 3), sub, fs, WHITE)
             sw += 30
         else:
-            cv.text((W - 16 - sw, y + 5), sub, fs, DIM)
-    cv.text((x, y + 3), fit(e.label, fl, W - 16 - x - sw - 8), fl, WHITE)
+            cv.text((W - 16 - sw, y + 4), sub, fs, DIM)
+    cv.text((x, y + 2), fit(e.label, fl, W - 16 - x - sw - 8), fl, WHITE)
 
 
 def render_list(m, toast="", pos=None):
@@ -1162,7 +1173,6 @@ VROW = 34
 
 
 def draw_vrow(cv, e, y):
-    """Một dòng video (ảnh nhỏ + tiêu đề + phụ đề); dùng cho menu native trên ESP."""
     f1, f2 = font(13), font(11)
     th = get_thumb(e.vid)
     tx, ty = 12, y + 1
@@ -1194,8 +1204,8 @@ def vrow_extra(m, e):
     return (e.playing, (e.item or {}).get("dur") or 0, bool(THUMBS.get(e.vid)))
 
 
-def grid_cell(i, n, cols=4):
-    return i % cols, 1
+def grid_cell(i, n):
+    return i % grid_cols(), 1
 
 
 def draw_cell(cv, e, x, y, sel):
@@ -1459,7 +1469,7 @@ def render_keyboard(kb):
     f, txt = font(13), kb.text
     while txt and tw(txt, f) > W - 36:
         txt = txt[1:]
-    cv.text((14, 29), txt, f, WHITE)
+    cv.text((14, 27), txt, f, WHITE)
     cx = 15 + tw(txt, f)
     cv.line([(cx, 31), (cx, 43)], ACC, 2)
     fk, keys = font(10), "Back: xóa · Home: cách · giữ núm: tìm"
@@ -1498,7 +1508,7 @@ def kb_top_img(kb):
     f, txt = font(13), kb.text
     while txt and tw(txt, f) > W - 36:
         txt = txt[1:]
-    cv.text((14, 29), txt, f, WHITE)
+    cv.text((14, 27), txt, f, WHITE)
     cx = 15 + tw(txt, f)
     cv.line([(cx, 31), (cx, 43)], ACC, 2)
     fk, keys = font(10), "Back: xóa · Home: cách · giữ núm: tìm"
@@ -1542,7 +1552,7 @@ def _px(img):
 def kb_content(kb):
     a, b = _px(kb_keys_img(kb, False)), _px(kb_keys_img(kb, True))
     ra, rb = rle16(a), rle16(a ^ b)
-    return struct.pack(">BBBI", len(kb.ROWS), 10, len(kb.FUNC), len(ra)) + ra + rb
+    return struct.pack(">BBBI", len(kb.ROWS), len(kb.ROWS[0]), len(kb.FUNC), len(ra)) + ra + rb
 
 
 def kb_sug_msg(kb):
@@ -1715,7 +1725,6 @@ def _shape(kind, r, x, y, w, h, ca, cb, off=0):
 
 
 def pack_anim_frame(img, shapes, period_ms):
-    """Khung tĩnh + danh sách hình để ESP tự chạy animation (kind 's')."""
     return b"s", struct.pack(">BH", len(shapes), period_ms) + b"".join(shapes) + rle_img(img)
 
 
@@ -1735,9 +1744,8 @@ def pack_power_off():
 
 
 def toast_overlay(text):
-    """Viên toast gửi riêng cho ESP; màu KEY (255,0,255) = trong suốt."""
     f = font(13, True)
-    text = fit(text, f, W - 60)
+    text = fit(text, f, W - (60 if W > H else 24))
     w, h = int(tw(text, f)) + 24, 25
     pill = Canvas(w, h, (0, 0, 0))
     pill.rr((0, 0, w - 1, h - 1), 12, fill=(0, 0, 0), outline=ACC)
@@ -2055,7 +2063,7 @@ def centered(cv, y, text, f, fill):
 def render_clock(t, w, city):
     cv = Canvas()
     ft, fd, fs, fb, fm = font(56, True), font(14), font(12), font(18, True), font(12, True)
-    draw_battery(cv, W - 8, 9)
+    draw_status(cv, at_clock=False)
     centered(cv, 3, f"{t.tm_hour:02d}:{t.tm_min:02d}", ft, WHITE)
     centered(cv, 66, f"{WEEKDAYS[t.tm_wday]}, {t.tm_mday:02d}/{t.tm_mon:02d}/{t.tm_year}", fd, (205, 211, 226))
     ld, lm, ly, leap = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
@@ -2067,14 +2075,14 @@ def render_clock(t, w, city):
     cv.text(((W - pw) / 2 + 12, 89), text, fs, GOLD)
     cv.rr((14, 116, W - 14, 157), 10, fill=PANEL)
     if w:
-        weather_icon(cv, w["code"], 38, 136)
+        weather_icon(cv, w["code"], 38, 134)
         tt = f"{round(w['t'])}°C"
-        cv.text((62, 119), tt, fb, WHITE)
-        cv.text((62, 140), wmo_text(w["code"]), fs, DIM)
+        cv.text((62, 116), tt, fb, WHITE)
+        cv.text((62, 137), wmo_text(w["code"]), fs, DIM)
         name = fit(CITIES[city][0], fm, 150)
         rng = f"{round(w['lo'])}° – {round(w['hi'])}°"
-        cv.text((W - 24 - tw(name, fm), 121), name, fm, (205, 211, 226))
-        cv.text((W - 24 - tw(rng, fs), 140), rng, fs, DIM)
+        cv.text((W - 24 - tw(name, fm), 118), name, fm, (205, 211, 226))
+        cv.text((W - 24 - tw(rng, fs), 137), rng, fs, DIM)
     else:
         centered(cv, 128, f"{CITIES[city][0]} · đang lấy thời tiết…", fs, DIM)
     page_dots(cv, PAGE_CLOCK)
@@ -2091,14 +2099,14 @@ def render_forecast(w, city):
         f34, fb, fs = font(34, True), font(12, True), font(12)
         blue = (90, 160, 255)
         cv.rr((8, 32, 120, 157), 12, fill=SEL)
-        weather_icon(cv, w["code"], 64, 58)
+        weather_icon(cv, w["code"], 64, 54)
         tt = f"{round(w['t'])}°"
-        cv.text((64 - tw(tt, f34) / 2, 78), tt, f34, WHITE)
+        cv.text((64 - tw(tt, f34) / 2, 74), tt, f34, WHITE)
         cond = wmo_text(w["code"])
-        cv.text((64 - tw(cond, fs) / 2, 121), cond, fs, (205, 211, 226))
+        cv.text((64 - tw(cond, fs) / 2, 117), cond, fs, (205, 211, 226))
         if days[0].get("rain") is not None:
             rt = f"Mưa {round(days[0]['rain'])}%"
-            cv.text((64 - tw(rt, fs) / 2, 138), rt, fs, blue)
+            cv.text((64 - tw(rt, fs) / 2, 134), rt, fs, blue)
         for i, d in enumerate(days[1:FORECAST_DAYS]):
             y = 34 + i * 25
             yy, mm, dd = map(int, d["date"].split("-"))
@@ -2125,10 +2133,10 @@ def render_calendar(t, offset):
     ft, fh, fd, fl = font(13, True), font(10, True), font(12, True), font(8)
     draw_status(cv)
     title = f"Tháng {month}/{year}"
-    cv.text((10, 1), title, ft, WHITE)
+    cv.text((10, 4), title, ft, WHITE)
     ax = 10 + tw(title, ft) + 16
-    cv.poly([(ax, 9), (ax + 6, 5), (ax + 6, 13)], DIM)
-    cv.poly([(ax + 26, 9), (ax + 20, 5), (ax + 20, 13)], DIM)
+    cv.poly([(ax, 12), (ax + 6, 8), (ax + 6, 16)], DIM)
+    cv.poly([(ax + 26, 12), (ax + 20, 8), (ax + 20, 16)], DIM)
     cw = W / 7
     for i, name in enumerate(["T2", "T3", "T4", "T5", "T6", "T7", "CN"]):
         cv.text((cw * i + (cw - tw(name, fh)) / 2, 19), name, fh, ACC if i == 6 else DIM)
@@ -2177,16 +2185,16 @@ def render_pc(st, hist):
         rings = [("CPU", st["cpu"], ""), ("RAM", st["ram"], f"{st['used']:.1f}/{st['total']:.0f} GB"),
                  ("Ổ đĩa", st["disk"], "")]
         for i, (name, pct, sub) in enumerate(rings):
-            cx, cy, r = 56 + i * 104, 62, 24
+            cx, cy, r = 56 + i * 104, 59, 24
             col = ACC if pct >= 85 else GOLD
             cv.ell((cx - r, cy - r, cx + r, cy + r), outline=LINE, width=5)
             end = -90 + 3.6 * min(100.0, max(1.0, pct))
             cv.bd.arc(((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2), -90, end, fill=col, width=10)
             label = f"{pct:.0f}%"
             cv.text((cx - tw(label, fp) / 2, cy - 10), label, fp, WHITE)
-            cv.text((cx - tw(name, fs) / 2, 90), name, fs, (205, 211, 226))
+            cv.text((cx - tw(name, fs) / 2, 87), name, fs, (205, 211, 226))
             if sub:
-                cv.text((cx - tw(sub, fs) / 2, 103), sub, fs, DIM)
+                cv.text((cx - tw(sub, fs) / 2, 99), sub, fs, DIM)
         green = (52, 199, 89)
         cv.rr((10, 114, W - 10, 158), 9, fill=PANEL)
         cv.poly([(20, 122), (28, 122), (24, 128)], green)
@@ -2283,8 +2291,13 @@ class Store:
 
 def out_args(fps, q, zero=True):
     start = ":start_time=0" if zero else ""
-    vf = (f"fps={fps}{start},scale={W}:{H}:flags=bicubic+accurate_rnd+full_chroma_int:"
-          f"force_original_aspect_ratio=increase,crop={W}:{H}")
+    vw, vh = (W, 96) if W < H else (W, H)
+    fill = "max" if W < H else "min"
+    k = f"if(lt(iw,ih),{fill}({W}/iw,{H}/ih),max({vw}/iw,{vh}/ih))"
+    vf = (f"fps={fps}{start},scale=w='ceil(iw*{k}/2)*2':h='ceil(ih*{k}/2)*2':"
+          f"flags=bicubic+accurate_rnd+full_chroma_int,"
+          f"crop='min(iw,{W})':'min(ih,if(lt(iw,ih),{H},{vh}))',"
+          f"pad={W}:{H}:(ow-iw)/2:'if(lt(iw,ih),(oh-ih)/2,{28 if W < H else 0})':black,setsar=1")
     return ["-an", "-sn", "-vf", vf, "-c:v", "mjpeg", "-q:v", str(q),
             "-pix_fmt", "yuvj420p", "-flush_packets", "1", "-f", "image2pipe", "-"]
 
@@ -2413,7 +2426,7 @@ class UdpOut:
         while True:
             try:
                 d, a = self.s.recvfrom(256)
-                if d[:1] == b"?" and secrets.compare_digest(d[1:63], AUTH_KEY[:62].encode()):
+                if d[:1] == b"?" and secrets.compare_digest(d[1:], AUTH_KEY.encode()):
                     self.addr = a
             except OSError:
                 time.sleep(0.1)
@@ -2674,11 +2687,13 @@ class Keyboard:
         self.title = title
         self.sug = []
         self.FUNC = [("Cách", "SPACE"), ("Xóa", "DEL"), (ok, "OK"), ("Hủy", "ESC")]
+        self.ROWS = P_KB_ROWS if W < H else Keyboard.ROWS
+        self.SUG = len(self.ROWS) + 1
 
     def width(self, r):
         if r == self.SUG:
             return len(self.sug)
-        return len(self.FUNC) if r == len(self.ROWS) else 10
+        return len(self.FUNC) if r == len(self.ROWS) else len(self.ROWS[0])
 
     def move(self, dr, dc):
         if dr:
@@ -2736,6 +2751,7 @@ class Display:
         self.q = deque()
         self.ui = None
         self.bright, self.bver = 200, 1
+        self.rot, self.fver = 0, 1
         self.volume, self.vver = 70, 1
         self.layers = {0: [0, None], 1: [0, None]}
         self.client = 0
@@ -2876,6 +2892,19 @@ class Display:
             self.bver += 1
             self.cond.notify_all()
 
+    def set_rot(self, rot):
+        with self.cond:
+            self.rot = rot
+            self.fver += 1
+            self.ui = None
+            stale = (b"N", b"J", b"O", b"K", b"j")
+            self.q = deque(x for x in self.q
+                           if x[0] not in ("U", "T") and not (x[0] == "C" and x[1][:1] in stale))
+            for layer in self.layers.values():
+                layer[0] += 1
+                layer[1] = None
+            self.cond.notify_all()
+
     def set_volume(self, v):
         with self.cond:
             self.volume = max(0, min(100, int(v)))
@@ -2889,6 +2918,8 @@ class App:
         self.disp = Display()
         self.store = Store(DATA_FILE)
         self.disp.bright = int(self.store.d.get("bright", 205))
+        self.disp.rot = int(self.store.d.get("rot", 2 if self.store.d.get("flip") else 0)) % 4
+        set_geometry(self.disp.rot)
         self.disp.volume = max(0, min(100, int(self.store.d.get("volume", 50))))
         self.results, self.results_q = [], ""
         self.queue, self.ctx, self.ctx_i = [], [], 0
@@ -2996,8 +3027,6 @@ class App:
         return res
 
     def _native_ok(self, m):
-        # Mọi menu danh sách / lưới / video đều chạy native trên ESP (nếu vừa bộ nhớ),
-        # nếu không vừa thì tự quay về cách cũ (server vẽ + gửi JPEG).
         if not self.disp.native or m.kind == "power" or not m.entries:
             return False
         if self._toast_now() and not self.disp.anim:
@@ -3321,7 +3350,7 @@ class App:
                 self.open_clock()
             off_mins = self.store.d.get("autooff", 30)
             if (off_mins and not watching and self.view == "clock" and not self.powered_off and not self.standby
-                    and self.page not in (PAGE_PC, PG_PHOTO) and not self.news_mode
+                    and self.page not in (PAGE_PC, PG_PHOTO, PG_VIDEO) and not self.news_mode
                     and isinstance(BATT[0], int) and device_online()
                     and now - self.idle_at >= off_mins * 60):
                 self.powered_off = True
@@ -3531,12 +3560,17 @@ class App:
             self.play(cur, start=pos)
 
     def _note(self, text, sec=0.0, img=None):
-        if self.music:
+        if self.music or W < H:
             with self.lock:
                 self.note_id += 1
+                nid = self.note_id
                 self.mnote_text = text
                 self.mnote_until = clock() + (sec or 3600)
             self._hud_update()
+            if sec and not self.music:
+                t = threading.Timer(sec, self._note_expire, (nid,))
+                t.daemon = True
+                t.start()
             return
         if img is None:
             img = render_toast(text)
@@ -3560,7 +3594,7 @@ class App:
         with self.lock:
             self.note_id += 1
             self.mnote_until = 0.0
-        if self.music:
+        if self.music or W < H:
             self._hud_update()
             return
         self.disp.set_layer(1, None)
@@ -3570,7 +3604,10 @@ class App:
             if self.view != "player" or not self.cur or not self.shown:
                 return
             now = clock()
-            show = self.paused or now < self.osd_until
+            tall = W < H and not self.music
+            vert = tall and bool(self.cur and VERTICAL.get(self.cur["id"]))
+            show = self.paused or now < self.osd_until or (W < H and not vert)
+            note = self.mnote_text if tall and now < self.mnote_until else ""
             preview = self.seek_target is not None
             cur, paused, music = self.cur, self.paused, self.music
             pos = self.seek_target if preview else self.pos
@@ -3594,6 +3631,8 @@ class App:
             else:
                 key = (show, cur["id"], int(pos) if show else 0, paused,
                        cur.get("dur") or 0, cur.get("title"), preview, BATT[0] if show else None)
+                if tall:
+                    key += (vert, note, NET[0], time.strftime("%H:%M"), THUMB_VER[0], len(self.queue), self.ctx_i)
             if key == self.hud_key:
                 return
             self.hud_key = key
@@ -3613,6 +3652,14 @@ class App:
             with self.lock:
                 if self.hud_key == key and self.view == "player":
                     self.disp.push(kind, data)
+            return
+        if vert:
+            self.disp.set_layer(0, p_vert_bar(cur, pos, paused, preview) if show else None)
+            self.disp.set_layer(1, layer_payload(1, 0, 0, p_video_top(note, 22)) if paused or note else None)
+            return
+        if tall:
+            self.disp.set_layer(0, p_video_layer(cur, pos, paused, preview))
+            self.disp.set_layer(1, layer_payload(1, 0, 0, p_video_top(note)))
             return
         pl = None
         if show:
@@ -3760,7 +3807,7 @@ class App:
         if m.kind != "grid":
             return i
         c, s = grid_cell(i, len(m.entries))
-        return (c, i // 4, s)
+        return (c, i // grid_cols(), s)
 
     def _animate(self, m, old):
         cur = self.anim_at if self.anim_menu is m and self.anim_at is not None else self._spot(m, old)
@@ -3871,7 +3918,7 @@ class App:
         e = m.entries[m.idx] if m.entries else None
         n = len(m.entries)
         grid = m.kind == "grid" and n > 0
-        page = 4 if m.kind == "video" else 5
+        page = (6 if m.kind == "video" else 7) if W < H else (4 if m.kind == "video" else 5)
         if k in ("u", "d"):
             n_sel = sum(1 for x in m.entries if not x.head)
             step = self._turn_step(k) if not grid and n_sel > ACCEL_MIN_ITEMS else 1
@@ -3888,7 +3935,7 @@ class App:
                 e.act()
         elif k == "r":
             if grid:
-                m.idx = (m.idx + 4) % n
+                m.idx = (m.idx + grid_cols()) % n
             elif e and e.adj:
                 e.adj(1)
             elif e and e.item and self.view != "pmenu":
@@ -3897,7 +3944,7 @@ class App:
                 e.act()
         elif k == "l":
             if grid:
-                m.idx = (m.idx - 4) % n
+                m.idx = (m.idx - grid_cols()) % n
             elif e and e.adj:
                 e.adj(-1)
             else:
@@ -4489,6 +4536,9 @@ class App:
             s["bright"] = self.disp.bright
             self.store.save()
 
+        def turn(d):
+            self.set_rotation(self.disp.rot + d)
+
         def cycle(key, vals):
             def f(d):
                 i = vals.index(s[key]) if s.get(key) in vals else 0
@@ -4523,6 +4573,7 @@ class App:
             me[2],
             H("Màn hình"),
             Entry("Độ sáng", f"< {round(self.disp.bright * 100 / 255)}% >", adj=bright, icon="gear"),
+            Entry("Xoay màn hình", f"< {self.disp.rot * 90}° >", adj=turn, icon="gear"),
             Entry("Tự giảm sáng", f"< {str(s.get('dim', 1)) + 'p' if s.get('dim', 1) else 'Tắt'} >",
                   adj=cycle("dim", DIM_CHOICES), icon="gear"),
             Entry("Hiệu ứng", "< Bật >" if s.get("anim", True) else "< Tắt >",
@@ -4543,6 +4594,21 @@ class App:
             Entry("Xóa lịch sử xem", "", self._confirm_clear, icon="clock"),
             Entry("Thông tin", "", self._about, icon="help"),
         ]
+
+    def set_rotation(self, rot):
+        with self.lock:
+            rot %= 4
+            self.store.d["rot"] = rot
+            self.store.save()
+            set_geometry(rot)
+            self.disp.set_rot(rot)
+            self.native_sig = self.native_rows = None
+            self.kbd_sig = self.kbd_sug = None
+            self.ov_cache = (None, None)
+            self.hud_key = None
+            self.rcache.clear()
+            self.anim_gen += 1
+            self.anim_at = None
 
     def _vol_adj(self, d):
         v = self.disp.volume
@@ -4726,7 +4792,7 @@ class App:
     def _clock_refresh(self):
         t = time.localtime()
         w, city = self.weather, self.city()
-        sig = (self.page, self.month_off, t.tm_min, t.tm_hour, t.tm_mday, id(w), BATT[0],
+        sig = (self.page, self.month_off, t.tm_min, t.tm_hour, t.tm_mday, id(w), BATT[0], NET[0],
                int(clock()) if self.page == PAGE_PC else 0)
         if sig != self.clock_sig:
             self.clock_sig = sig
@@ -5613,7 +5679,7 @@ PAGE = r"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <style>
 :root{--bg:#0d1320;--panel:#161f31;--line:#26324b;--txt:#e8edf6;--dim:#8794ae;--hi:#ffb54a;--hi-ink:#1b1204}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,"Segoe UI",Roboto,sans-serif;padding-bottom:265px}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,"Segoe UI",Roboto,sans-serif;padding-bottom:150px}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 14px 0;border-bottom:1px solid var(--line)}
 .search{display:flex;gap:8px}
 input[type=text]{flex:1;min-width:0;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:16px}
@@ -5650,13 +5716,23 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
 @media (max-width:480px){.card img{width:118px}}
 .pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:10px}
 .ph{position:relative}
-.ph img{width:100%;aspect-ratio:320/170;object-fit:cover;border-radius:8px;background:var(--panel);display:block}
+.ph img{width:100%;aspect-ratio:320/170;object-fit:contain;border-radius:8px;background:var(--panel);display:block}
 .ph button{position:absolute;right:4px;top:4px;padding:2px 8px;font-size:12px}
 @media (prefers-reduced-motion:no-preference){button{transition:border-color .15s}}
 #lock{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 #lock[hidden]{display:none}
 #off{margin:8px 0;padding:8px 12px;border:1px solid var(--hi);border-radius:10px;color:var(--hi);font-size:13px}
-#now.off{opacity:.45;pointer-events:none}
+#now.off .in>:not(.head),#now.off .head>div{opacity:.45;pointer-events:none}
+#now{max-height:75vh;max-height:75dvh;overflow-y:auto}
+.head{display:flex;align-items:center;gap:10px}
+.head>div{flex:1;min-width:0}
+#more{flex:none;padding:6px 10px;font-size:13px}
+#nc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#now.mini .ex{display:none}
+#now.mini .bar{margin:4px 0}
+#now.mini .ctl{flex-wrap:nowrap;gap:4px}
+#now.mini .ctl button{flex:1;padding:7px 2px;font-size:13px;white-space:nowrap}
+#now.mini #pp{flex:1.6}
 #flash{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:15;background:var(--hi);color:var(--hi-ink);padding:8px 14px;border-radius:10px;font-size:14px;white-space:nowrap}
 #lock input{padding:12px;width:180px;text-align:center;font-size:24px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--txt)}
 </style></head><body>
@@ -5675,8 +5751,9 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
 </header>
 <div id="warn" hidden></div>
 <main id="list"><p class="dim">Gõ từ khóa để tìm video. Kết quả cũng hiện trên thiết bị khi nó không ở màn hình đang phát.</p></main>
-<div id="now"><div class="in">
- <div id="nt">Chưa phát gì</div><div class="dim" id="nc"></div>
+<div id="now" class="mini"><div class="in">
+ <div class="head"><div><div id="nt">Chưa phát gì</div><div class="dim ex" id="nc"></div></div>
+  <button type="button" id="more" aria-expanded="false">Mở rộng</button></div>
  <div class="bar"><span class="dim" id="tp">0:00</span><input type="range" id="prog" min="0" max="1" value="0" step="1"><span class="dim" id="td">0:00</span></div>
  <div class="ctl">
   <button data-c="prev" title="Video trước">Trước</button>
@@ -5684,16 +5761,16 @@ main{padding:10px 14px;max-width:860px;margin:0 auto}
   <button class="hi" id="pp" data-c="pause">Tạm dừng</button>
   <button data-c="seek&d=30">+30s</button>
   <button data-c="next">Kế tiếp</button>
-  <button data-c="stop">Dừng</button>
-  <button id="fv" data-c="fav">Lưu</button>
+  <button class="ex" data-c="stop">Dừng</button>
+  <button class="ex" id="fv" data-c="fav">Lưu</button>
  </div>
- <div class="sl"><span class="lb">Âm lượng</span>
+ <div class="sl ex"><span class="lb">Âm lượng</span>
   <input type="range" id="vol" min="0" max="100" step="1" value="50" aria-label="Âm lượng">
   <span class="val" id="vl">50%</span></div>
- <div class="sl"><span class="lb">Độ sáng</span>
+ <div class="sl ex"><span class="lb">Độ sáng</span>
   <input type="range" id="br" min="0" max="255" step="1" value="205" aria-label="Độ sáng">
   <span class="val" id="bl">80%</span></div>
- <div class="opts">
+ <div class="opts ex">
   <label>Chế độ<select id="md"><option value="video">Video</option><option value="music">Nhạc</option></select></label>
   <label>Hẹn giờ tắt<select id="sp"><option value="0">Tắt</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option><option value="90">90 phút</option><option value="120">120 phút</option></select></label>
   <button id="pinbtn" type="button">Đổi PIN</button>
@@ -5741,20 +5818,24 @@ $('#pinbtn').onclick=async()=>{const v=prompt('Nhập PIN mới (4 chữ số). 
  if(v===null)return;const r=await api('setpin?v='+encodeURIComponent(v.trim()));flash(r.error||'Đã đổi PIN');poll()};
 async function clearHist(){if(!confirm('Xóa toàn bộ lịch sử xem?'))return;await api('clearhist');load()}
 async function loadPhotos(){const r=await api('photos');if(tab!=='photos')return;const a=r.items||[];
- $('#list').innerHTML='<div class="card" style="flex-direction:column"><b>Thêm ảnh cho khung ảnh</b><span class="dim">Chọn ảnh, kéo để căn vị trí, kéo thanh để phóng to hoặc thu nhỏ. Khung xem trước đúng tỉ lệ màn hình thiết bị.</span><input type="file" id="pf" accept="image/*"></div><div id="crop"></div>'
+ $('#list').innerHTML='<div class="card" style="flex-direction:column"><b>Thêm ảnh</b><span class="dim">Chọn ảnh, kéo để căn vị trí, kéo thanh để phóng to hoặc thu nhỏ. Khung xem trước đúng tỉ lệ màn hình thiết bị.</span><input type="file" id="pf" accept="image/*"></div><div class="card" style="flex-direction:column"><b>Thêm video</b><span class="dim">Chọn video, căn khung như ảnh. Tối đa 500MB.</span><input type="file" id="vf" accept="video/*"></div><div id="crop"></div><div id="vl2"></div>'
  +(a.length?'<div class="pg">'+a.map(n=>`<div class="ph"><img loading="lazy" alt="" src="/api/photo?n=${encodeURIComponent(n)}"><button onclick="photoDel('${esc(n)}')">Xóa</button></div>`).join('')+'</div>':'<p class="dim">Chưa có ảnh nào trong khung.</p>');
- $('#pf').onchange=e=>{const f=e.target.files[0];if(f)startCrop(f)}}
+ $('#pf').onchange=e=>{const f=e.target.files[0];if(f)startCrop(f)};
+ $('#vf').onchange=e=>{const f=e.target.files[0];if(f)startCrop(f,true)};loadVideos()}
+async function loadVideos(){const r=await api('videos');if(tab!=='photos')return;
+ $('#vl2').innerHTML=(r.items||[]).map(n=>`<div class="card"><span>Video ${esc(n)}</span><button onclick="videoDel('${esc(n)}')">Xóa</button></div>`).join('')}
+async function videoDel(n){if(!confirm('Xóa video này?'))return;await api('videodel?n='+encodeURIComponent(n));loadPhotos()}
 async function photoDel(n){if(!confirm('Xóa ảnh này?'))return;await api('photodel?n='+encodeURIComponent(n));loadPhotos()}
-function startCrop(f){const url=URL.createObjectURL(f),img=new Image();
- img.onerror=()=>{URL.revokeObjectURL(url);$('#crop').innerHTML='<p>Không đọc được ảnh này.</p>'};
- img.onload=()=>{
-  const CW=640,CH=340,iw=img.naturalWidth,ih=img.naturalHeight;
+function startCrop(f,vid){const url=URL.createObjectURL(f),img=vid?document.createElement('video'):new Image();
+ img.onerror=()=>{URL.revokeObjectURL(url);$('#crop').innerHTML='<p>Trình duyệt không đọc được file này.</p>'};
+ const ready=()=>{
+  const iw=vid?img.videoWidth:img.naturalWidth,ih=vid?img.videoHeight:img.naturalHeight,V=ih>iw,CW=V?340:640,CH=V?640:340;
   const lo=Math.min(CW/iw,CH/ih),cover=Math.max(CW/iw,CH/ih),hi=cover*4;
   let s=cover,x=CW/2,y=CH/2,d=null;
   $('#crop').innerHTML=`<div class="card" style="flex-direction:column;gap:8px"><b>Xem trước (đúng như trên thiết bị)</b>
-  <canvas id="cc" width="${CW}" height="${CH}" style="width:100%;max-width:480px;aspect-ratio:320/170;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:grab;background:#000"></canvas>
+  <canvas id="cc" width="${CW}" height="${CH}" style="width:min(100%,${V?255:480}px,${55*CW/CH}vh);aspect-ratio:${CW}/${CH};border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:grab;background:#000"></canvas>
   <div class="sl" style="width:100%;max-width:480px"><span class="lb">Phóng</span><input type="range" id="cz" min="0" max="100" step="1" aria-label="Phóng to"><span class="val" id="czv"></span></div>
-  <div class="acts"><button class="hi" id="cs">Lưu vào khung ảnh</button><button id="cfit">Vừa khung</button><button id="cfill">Lấp đầy</button><button id="cx">Hủy</button></div>
+  <div class="acts"><button class="hi" id="cs">${vid?'Lưu video':'Lưu vào khung ảnh'}</button><button id="cfit">Vừa khung</button><button id="cfill">Lấp đầy</button><button id="cx">Hủy</button></div>
   <span class="dim" id="cm"></span></div>`;
   const cc=$('#cc'),g=cc.getContext('2d'),cz=$('#cz');
   const draw=()=>{g.fillStyle='#000';g.fillRect(0,0,CW,CH);g.imageSmoothingQuality='high';
@@ -5771,11 +5852,14 @@ function startCrop(f){const url=URL.createObjectURL(f),img=new Image();
   cc.onwheel=e=>{e.preventDefault();setS(s*(e.deltaY<0?1.08:0.92))};
   $('#cx').onclick=()=>{URL.revokeObjectURL(url);$('#crop').innerHTML='';$('#pf').value=''};
   $('#cs').onclick=()=>{$('#cs').disabled=true;$('#cm').textContent='Đang lưu…';
-   cc.toBlob(async b=>{try{const r=await fetch('/api/photoup',{method:'POST',body:b,headers:{'Content-Type':'image/jpeg'}});
+   const send=async b=>{try{const u=vid?'/api/videoup?'+new URLSearchParams({v:V?1:0,w:Math.round(iw*s/2),h:Math.round(ih*s/2),x:Math.round((x-iw*s/2)/2),y:Math.round((y-ih*s/2)/2)}):'/api/photoup';
+    const r=await fetch(u,{method:'POST',body:b,headers:{'Content-Type':vid?'application/octet-stream':'image/jpeg'}});
     if(r.status===401){document.querySelector('#lock').hidden=false;$('#cs').disabled=false;return}
     const j=await r.json();if(j.error){$('#cm').textContent=j.error;$('#cs').disabled=false;return}
-    URL.revokeObjectURL(url);loadPhotos()}catch(e){$('#cm').textContent='Lỗi: '+e;$('#cs').disabled=false}},'image/jpeg',0.92)};
+    URL.revokeObjectURL(url);loadPhotos()}catch(e){$('#cm').textContent='Lỗi: '+e;$('#cs').disabled=false}};
+   if(vid){$('#cm').textContent='Đang tải lên và xử lý, đừng đóng trang…';send(f)}else cc.toBlob(send,'image/jpeg',0.92)};
   draw()};
+ if(vid){img.muted=true;img.playsInline=true;img.preload='auto';img.onloadedmetadata=()=>{img.currentTime=Math.min(1,img.duration/2)};img.onseeked=ready}else img.onload=ready;
  img.src=url}
 const md=$('#md'),sp=$('#sp');
 md.onchange=async e=>{e.target.blur();await api('mode?v='+e.target.value);poll()};
@@ -5784,7 +5868,15 @@ async function go(){const q=$('#q').value.trim();if(!q)return;tab='results';mark
  $('#list').innerHTML='<p class="dim">Đang xử lý…</p>';
  const r=await api('go?q='+encodeURIComponent(q));
  if(r.error){$('#list').innerHTML='<p>'+esc(r.error)+'</p>';return}load();poll()}
-function mark(){document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===tab))}
+let wide=false;try{wide=localStorage.getItem('nowWide')==='1'}catch(e){}
+function setNow(o){$('#now').classList.toggle('mini',!o);
+ $('#more').textContent=o?'Thu gọn':'Mở rộng';$('#more').setAttribute('aria-expanded',o)}
+$('#more').onclick=()=>{const o=$('#now').classList.contains('mini');setNow(o);
+ if(tab!=='photos'){wide=o;try{localStorage.setItem('nowWide',o?'1':'0')}catch(e){}}};
+new ResizeObserver(()=>{document.body.style.paddingBottom=$('#now').offsetHeight+12+'px'}).observe($('#now'));
+setNow(wide);
+function mark(){document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+ setNow(tab!=='photos'&&wide)}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;mark();load()});
 $('#go').onclick=go;$('#q').onkeydown=e=>{if(e.key==='Enter')go()};
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{await api('ctl?cmd='+b.dataset.c);poll()});
@@ -5973,7 +6065,32 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self._send(401, json.dumps({"error": "pin"}), "application/json; charset=utf-8")
             return
-        if urlparse(self.path).path != "/api/photoup":
+        u = urlparse(self.path)
+        if u.path == "/api/videoup":
+            src = VIDEO_DIR / f"_up-{secrets.token_hex(4)}"
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= VIDEO_BODY_MAX:
+                    raise ValueError("Video rỗng hoặc lớn hơn 500MB")
+                VIDEO_DIR.mkdir(exist_ok=True)
+                with open(src, "wb") as f:
+                    while n:
+                        b = self.rfile.read(min(n, 1 << 20))
+                        if not b:
+                            raise ValueError("Tải lên bị ngắt giữa chừng")
+                        f.write(b)
+                        n -= len(b)
+                data = {"ok": True, "name": video_save(src, {k: v[0] for k, v in parse_qs(u.query).items()})}
+                with app.lock:
+                    app.clock_sig = None
+            except Exception as e:
+                dbg("[video]", clean(e))
+                data = {"error": clean(e, 200)}
+            finally:
+                src.unlink(missing_ok=True)
+            self._send(200, json.dumps(data, ensure_ascii=False), "application/json; charset=utf-8")
+            return
+        if u.path != "/api/photoup":
             self._send(404, "not found", "text/plain")
             return
         try:
@@ -6169,7 +6286,7 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=reader, daemon=True).start()
 
         disp = app.disp
-        last_bver, last_vver = 0, 0
+        last_bver, last_vver, last_fver = 0, 0, 0
         last_lv = {0: -1, 1: -1}
         with disp.cond:
             disp.client += 1
@@ -6185,7 +6302,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             while not closed.is_set():
                 with disp.cond:
-                    if (not disp.q and disp.bver == last_bver and disp.vver == last_vver and
+                    if (not disp.q and disp.bver == last_bver and disp.vver == last_vver and disp.fver == last_fver and
                             all(disp.layers[i][0] == last_lv[i] for i in (0, 1))):
                         disp.cond.wait(HEARTBEAT)
                     if me != disp.client:
@@ -6197,6 +6314,7 @@ class Handler(BaseHTTPRequestHandler):
                     if disp.off:
                         bright = 0
                     vver, volume = disp.vver, disp.volume
+                    fver, rot = disp.fver, disp.rot
                     lay = {i: (disp.layers[i][0], disp.layers[i][1]) for i in (0, 1)}
                     parts, size = [], 0
                     while disp.q and size < SEND_MAX:
@@ -6204,6 +6322,9 @@ class Handler(BaseHTTPRequestHandler):
                         parts.append(m)
                         size += len(m)
                 out = []
+                if fver != last_fver:
+                    last_fver = fver
+                    out.append(frame_msg(b"o", bytes([rot])))
                 if bver != last_bver:
                     last_bver = bver
                     out.append(frame_msg(b"S", bytes([bright])))
@@ -6377,7 +6498,8 @@ def photo_save(data):
         raise ValueError(f"Đã đủ {PHOTO_MAX} ảnh, hãy xóa bớt")
     with Image.open(io.BytesIO(data)) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
-        im = ImageOps.pad(im, (W, H), Image.LANCZOS, color=(0, 0, 0))
+        size = (170, 320) if im.height > im.width else (320, 170)
+        im = ImageOps.pad(im, size, Image.LANCZOS, color=(0, 0, 0))
     name = time.strftime("%Y%m%d-%H%M%S") + f"-{secrets.token_hex(2)}.jpg"
     im.save(PHOTO_DIR / name, "JPEG", quality=92)
     return name
@@ -6436,8 +6558,10 @@ def x_draw_news(items, start, sel=None):
         cv.ell((14, y + 10, 32, y + 28), fill=ACC if on else LINE)
         num = str(idx + 1)
         cv.text((23 - tw(num, fn) / 2, y + 11), num, fn, WHITE)
-        for k, line in enumerate(wrap(it["title"], f, W - 62, 2)):
-            cv.text((40, y + 3 + k * 17), line, f, WHITE)
+        lines = wrap(it["title"], f, W - 62, 2)
+        ty = y + (1 if len(lines) > 1 else 9)
+        for k, line in enumerate(lines):
+            cv.text((40, ty + k * 17), line, f, WHITE)
     if sel is None:
         page_dots(cv, PG_NEWS)
     else:
@@ -6482,15 +6606,15 @@ def x_draw_money():
         cv.rr((bx, 38, bx + 2, 82), 1, fill=GOLD)
         if g and i < len(g):
             name, buy, sell = g[i]
-            cv.text((bx + 12, 36), fit(f"{name} · triệu/lượng", fl, 126), fl, DIM)
-            cv.text((bx + 12, 50), f"{sell / 1e6:.1f}", fb, GOLD)
-            cv.text((bx + 12, 74), f"Mua {buy / 1e6:.1f}", fl, DIM)
+            cv.text((bx + 12, 35), fit(f"{name} · triệu/lượng", fl, 126), fl, DIM)
+            cv.text((bx + 12, 44), f"{sell / 1e6:.1f}", fb, GOLD)
+            cv.text((bx + 12, 71), f"Mua {buy / 1e6:.1f}", fl, DIM)
             d = sell - GOLD_PREV.get(name, sell)
             if d:
                 s = f"{abs(d) / 1e6:.2f}"
                 col = green if d > 0 else ACC
                 rx = bx + 139 - tw(s, fl)
-                cv.text((rx, 55), s, fl, col)
+                cv.text((rx, 54), s, fl, col)
                 if d > 0:
                     cv.poly([(rx - 12, 65), (rx - 4, 65), (rx - 8, 58)], col)
                 else:
@@ -6518,13 +6642,23 @@ def photo_chip(im, x, y, text, f):
     draw_text(ImageDraw.Draw(im), (x + 9, y + 3), text, f, WHITE)
 
 
+def draw_no_media(title, hint, page):
+    cv = Canvas()
+    y = 130 if W < H else 62
+    center(cv, y, title, font(15, True), WHITE)
+    for k, line in enumerate(wrap(hint, font(11), W - 16, 3)):
+        center(cv, y + 27 + k * 15, line, font(11), DIM)
+    (p_page_dots if W < H else page_dots)(cv, page)
+    return cv.done()
+
+
 def x_draw_photo(path, i=0, n=0):
     if path:
         try:
             with Image.open(path) as im:
                 im = ImageOps.exif_transpose(im).convert("RGB")
                 im = ImageOps.pad(im, (W, H), color=(0, 0, 0))
-            photo_chip(im, 8, H - 30, time.strftime("%H:%M"), font(13, True))
+            photo_chip(im, 8, H - 30, time.strftime("%H:%M"), font(12, True))
             if n > 1:
                 f2 = font(11, True)
                 label = f"{i + 1}/{n}"
@@ -6532,10 +6666,7 @@ def x_draw_photo(path, i=0, n=0):
             return im
         except Exception as e:
             dbg("[anh]", path.name, e)
-    cv = Canvas()
-    centered(cv, 65, "Chưa có ảnh xem được", font(15, True), WHITE)
-    centered(cv, 90, "Vào web, tab Ảnh để thêm ảnh", font(12), DIM)
-    return x_finish(cv, PG_PHOTO)
+    return draw_no_media("Chưa có ảnh", "Thêm ở tab Ảnh trên web", PG_PHOTO)
 
 
 _old_refresh, _old_key, _old_tick, _old_api = App._clock_refresh, App._clock_key, App._tick, App.api
@@ -6652,6 +6783,1195 @@ App._clock_refresh, App._clock_key, App._tick, App.api = _x_refresh, _x_key, _x_
 App._clock_wants, App.open_clock = _x_clock_wants, _x_open_clock
 
 
+VIDEO_DIR = Path(__file__).with_name("Videos_data")
+VIDEO_MAX, VIDEO_BODY_MAX, VFPS = 20, 500 * 1024 * 1024, 15
+
+
+def video_files():
+    VIDEO_DIR.mkdir(exist_ok=True)
+    return sorted(p for p in VIDEO_DIR.glob("*.mp4") if not p.name.startswith("_"))
+
+
+def video_save(src, q):
+    if len(video_files()) >= VIDEO_MAX:
+        raise ValueError(f"Đã đủ {VIDEO_MAX} video, hãy xóa bớt")
+    ow, oh = (170, 320) if q.get("v") == "1" else (320, 170)
+    w, h = (max(2, min(4000, int(float(q[n])))) for n in ("w", "h"))
+    x, y = (int(float(q[n])) for n in ("x", "y"))
+    name = time.strftime("%Y%m%d-%H%M%S") + f"-{secrets.token_hex(2)}.mp4"
+    tmp = VIDEO_DIR / ("_" + name)
+    fc = (f"color=black:s={ow}x{oh}:r={VFPS}[bg];[0:v]scale={w}:{h},setsar=1[v];"
+          f"[bg][v]overlay={x}:{y}:shortest=1,format=yuv420p[o]")
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-y", "-i", str(src), "-filter_complex", fc,
+                        "-map", "[o]", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", str(tmp)],
+                       capture_output=True, **POPEN_KW)
+    if r.returncode or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        dbg("[video]", r.stderr.decode(errors="replace")[-400:])
+        raise ValueError("Không xử lý được video này")
+    tmp.rename(VIDEO_DIR / name)
+    return name
+
+
+def _v_wanted(self):
+    return self.view == "clock" and self.page == PG_VIDEO and not self.powered_off and not self.standby
+
+
+def _v_play(self, gen, path, size):
+    w, h = size
+    off = self.v_off
+    alive = lambda: gen == self.gen and _v_wanted(self) and self.v_off == off and (W, H) == size
+
+    def audio_open(at):
+        cmd = ["ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(path)] + audio_out_args(AUDIO_RATE, True)
+        return None, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **POPEN_KW)
+
+    vf = (f"fps={VFPS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+          f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black")
+    ff = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(path), "-an", "-vf", vf,
+                           "-c:v", "mjpeg", "-q:v", "6", "-pix_fmt", "yuvj420p", "-f", "image2pipe", "-"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, **POPEN_KW)
+    gate = threading.Event()
+    pump = AudioPump(self, gen, None, [("file", audio_open, 10.0)], gate=gate)
+    pump.launch()
+    n, ms, t0 = 0, None, 0.0
+    try:
+        for jpg in jpeg_frames(ff.stdout):
+            if not alive():
+                return
+            if n == 0:
+                while alive() and not pump.ready.wait(0.1):
+                    pass
+                with self.lock:
+                    if not alive():
+                        return
+                    ms = pump.sess = self._new_msess()
+                    self.ms_start = 0
+                    self.disp.reset(ms, active=True, audio=True, rate=AUDIO_RATE, video=True)
+                    self.disp.ctrl(b"W")
+                gate.set()
+                t = clock()
+                while alive() and self.acked != ms and clock() - t < 3.0:
+                    time.sleep(0.01)
+                t0 = clock()
+            pts = int(n * 1000 / VFPS)
+            while alive() and (pts > self.dev_ms_for(ms) + VIDEO_LEAD_MS or pts > (clock() - t0) * 1000 + VIDEO_LEAD_MS):
+                time.sleep(0.01)
+            if len(jpg) <= MAX_TFRAME:
+                if self.disp.tcp_video or not UDP.addr:
+                    self.disp.video(ms, pts, jpg)
+                else:
+                    UDP.video(ms, pts, jpg)
+            n += 1
+        if n and alive():
+            self.disp.ctrl(b"E", struct.pack(">H", ms))
+            t = clock()
+            while alive() and self.dev_ms_for(ms) < (n - 1) * 1000 / VFPS and clock() - t < 3.0:
+                time.sleep(0.05)
+    finally:
+        kill_all([ff])
+        pump.stop()
+
+
+def _v_run(self, gen):
+    i = 0
+    try:
+        while gen == self.gen and _v_wanted(self):
+            files = video_files()
+            if not files:
+                break
+            off = self.v_off
+            _v_play(self, gen, files[(i + off) % len(files)], (W, H))
+            if self.v_off == off:
+                i += 1
+            time.sleep(0.2)
+    except Exception as e:
+        dbg("[video]", clean(e))
+    finally:
+        with self.lock:
+            self.v_busy = False
+            if gen == self.gen:
+                self._cancel()
+                self.clock_sig = None
+                if self.view == "clock":
+                    self._clock_refresh()
+                elif self.view == "menu":
+                    self._show_menu()
+
+
+App.v_off, App.v_busy = 0, False
+_v_old_refresh, _v_old_key, _v_old_api, _v_old_tick = App._clock_refresh, App._clock_key, App.api, App._tick
+
+
+def _v_refresh(self):
+    if self.page != PG_VIDEO:
+        return _v_old_refresh(self)
+    if video_files():
+        if not self.v_busy and _v_wanted(self):
+            if self.cur:
+                self._remember(force=True)
+                self.cur, self.bg = None, False
+            self.v_busy = True
+            threading.Thread(target=_v_run, args=(self, self._cancel()), daemon=True).start()
+        return
+    sig = (PG_VIDEO, W, H)
+    if sig != self.clock_sig:
+        self.clock_sig = sig
+        self._publish(draw_no_media("Chưa có video", "Thêm ở tab Ảnh trên web", PG_VIDEO))
+
+
+def _v_key(self, k):
+    if self.page == PG_VIDEO and k in ("l", "r"):
+        self.v_off += 1 if k == "r" else -1
+        self.idle_at = clock()
+        return
+    _v_old_key(self, k)
+
+
+def _v_tick(self):
+    with self.lock:
+        if _v_wanted(self) and self.v_busy:
+            self.active_at = clock()
+    _v_old_tick(self)
+
+
+def _v_api(self, name, q):
+    if name == "videos":
+        return {"items": [p.name for p in video_files()]}
+    if name == "videodel":
+        p = next((x for x in video_files() if x.name == q.get("n", "")), None)
+        if not p:
+            return {"error": "Không tìm thấy video"}
+        with self.lock:
+            self.v_off += 1
+            self.clock_sig = None
+        for _ in range(20):
+            try:
+                p.unlink()
+                return {"ok": True}
+            except PermissionError:
+                time.sleep(0.1)
+        return {"error": "Video đang được dùng, thử lại sau"}
+    return _v_old_api(self, name, q)
+
+
+App._clock_refresh, App._clock_key, App.api, App._tick = _v_refresh, _v_key, _v_api, _v_tick
+
+
+SOFT = (205, 211, 226)
+P_HEAD = 49
+P_ROW, P_GROUP = 38, 18
+P_VROW = 45
+P_GW, P_GH, P_GPITCH = 74, 63, 67
+P_LAND_NEWS_VIS, P_NEWS_VIS = NEWS_VIS, 14
+
+
+def portrait():
+    return W < H
+
+
+def grid_cols():
+    return 2 if portrait() else 4
+
+
+def set_geometry(rot):
+    global W, H, NAT_MAX_H, KB_TOP_H, KB_SUG_Y, KB_SUG_H, KB_KEYS_Y, KB_KEYS_H, HUD_Y, HUD_H, NEWS_VIS
+    p = bool(rot & 1)
+    W, H = (170, 320) if p else (320, 170)
+    NAT_MAX_H = 1280 if p else 720
+    KB_TOP_H, KB_SUG_Y, KB_SUG_H, KB_KEYS_Y = (78, 78, 72, 150) if p else (48, 48, 21, 69)
+    KB_KEYS_H = H - KB_KEYS_Y
+    HUD_Y, HUD_H = (124, 196) if p else (128, 42)
+    NEWS_VIS = P_NEWS_VIS if p else P_LAND_NEWS_VIS
+    _land_header_strip.cache_clear()
+    news_lines.cache_clear()
+    MUSIC_TOP.clear()
+
+
+def center(cv, y, text, f, fill, maxw=None):
+    text = fit(text, f, maxw or W - 8)
+    cv.text(((W - tw(text, f)) / 2, y), text, f, fill)
+
+
+def p_status(cv, y=5, at_clock=True):
+    bw = draw_battery(cv, W - 8, y)
+    cx, cy = W - 8 - (bw + 6 if bw else 0) - 8, y + 11
+    off = (105, 113, 134)
+
+    def box(r):
+        return ((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2)
+
+    cv.bd.pieslice(box(4), 225, 315, fill=WHITE if NET[0] >= 1 else off)
+    for level, r in ((2, 7.5), (3, 11)):
+        cv.bd.arc(box(r), 225, 315, fill=WHITE if NET[0] >= level else off, width=5)
+    if at_clock:
+        cv.text((8, y - 2), time.strftime("%H:%M"), font(11, True), WHITE)
+    return cx - 11
+
+
+def p_draw_status(cv, at_clock=True):
+    return p_status(cv, 5, at_clock)
+
+
+def p_header(cv, title, right="", logo=False, chev=False, status=True):
+    cv.rr((0, 0, W, 45), 0, fill=PANEL)
+    cv.rr((0, 45, W, 45), 0, fill=LINE)
+    if status:
+        p_status(cv)
+    x = 8
+    if logo:
+        cv.rr((8, 23, 30, 38), 5, fill=ACC)
+        cv.poly([(16, 26.5), (16, 34.5), (23, 30.5)], WHITE)
+        x = 36
+    elif chev:
+        cv.line([(13, 26), (8, 31), (13, 36)], DIM, 2)
+        x = 20
+    fh, fr = font(14, True), font(11)
+    if right and tw(right, fr) > W - x - 60:
+        right = ""
+    rw = tw(right, fr) if right else 0
+    cv.text((x, 22), fit(title, fh, W - x - rw - 14), fh, WHITE)
+    if right:
+        cv.text((W - 8 - rw, 24), right, fr, DIM)
+
+
+@lru_cache(maxsize=64)
+def p_header_cached(title, right, chev, stamp):
+    top = Canvas()
+    p_header(top, title, right, chev=chev)
+    return top.done().crop((0, 0, W, P_HEAD))
+
+
+def p_header_strip(title, right, chev, stamp):
+    return p_header_cached(title, right, chev, stamp)
+
+
+def p_draw_empty(cv, m):
+    glyph, head, sub = EMPTY_INFO.get(m.title) or (
+        ("search", "Chưa có kết quả", "Hãy thử tìm kiếm gì đó.")
+        if m.title.startswith(("Tìm:", "Kết quả")) else ("list", getattr(m, "empty", "Trống"), ""))
+    cx, cy = W / 2, 112
+    cv.ell((cx - 30, cy - 30, cx + 30, cy + 30), fill=PANEL, outline=LINE, width=2)
+    if glyph == "star":
+        star(cv, cx, cy, 18, GOLD)
+    else:
+        icon(cv, glyph, cx, cy, DIM)
+    y = 156
+    for line in wrap(head, font(14, True), W - 14, 3):
+        center(cv, y, line, font(14, True), WHITE)
+        y += 19
+    y += 6
+    for line in wrap(sub, font(11), W - 18, 5) if sub else []:
+        center(cv, y, line, font(11), DIM)
+        y += 15
+
+
+def p_draw_row(cv, e, y, sel, editing=False):
+    fl, fv = font(13), font(11, True)
+    if e.head:
+        fh = font(10, True)
+        cv.text((12, y + 3), fit(e.label, fh, W - 40), fh, DIM)
+        cv.rr((12 + tw(e.label, fh) + 8, y + 10, W - 12, y + 10), 0, fill=LINE)
+        return
+    x = 14
+    if e.fav:
+        star(cv, 17, y + 11, 5.5, GOLD)
+        x = 27
+    sub = e.sub.strip("<> ") if e.adj else e.sub
+    if not sub:
+        cv.text((x, y + 10), fit(e.label, fl, W - 14 - x), fl, WHITE)
+        return
+    cv.text((x, y - 1), fit(e.label, fl, W - 14 - x), fl, WHITE)
+    sub = fit(sub, fv, W - 60)
+    if e.adj and sel:
+        w = tw(sub, fv) + 28
+        cv.rr((x - 3, y + 19, x - 3 + w, y + 34), 7, fill=ACC if editing else (255, 69, 58, 110),
+              outline=GOLD if editing else None)
+        cv.line([(x + 4, y + 23), (x + 1, y + 27), (x + 4, y + 31)], WHITE, 1.5)
+        cv.line([(x - 8 + w, y + 23), (x - 5 + w, y + 27), (x - 8 + w, y + 31)], WHITE, 1.5)
+        cv.text((x + 11, y + 19), sub, fv, WHITE)
+    else:
+        cv.text((x, y + 19), sub, fv, ACC if sel else DIM)
+
+
+def p_draw_vrow(cv, e, y):
+    f1, f2, fb = font(11, True), font(10), font(8, True)
+    th = get_thumb(e.vid)
+    if th:
+        cv.paste(th[1], (9, y + 5), TMASK)
+    else:
+        cv.rr((9, y + 5, 64, y + 36), 5, fill=PANEL)
+    dur = (e.item or {}).get("dur") or 0
+    if dur:
+        t = fmt_time(dur)
+        w = tw(t, fb)
+        cv.rect((62 - w - 2, y + 26, 63, y + 35), (0, 0, 0))
+        cv.text((62 - w, y + 25), t, fb, WHITE)
+    if e.playing:
+        cv.rect((11, y + 7, 23, y + 19), ACC)
+        cv.q.append(lambda d, i, py=y: d.polygon([(15, py + 9), (15, py + 17), (21, py + 13)], fill=WHITE))
+    right = W - 10 - (10 if e.fav else 0)
+    for k, line in enumerate(wrap(e.label, f1, right - 70, 2)):
+        cv.text((70, y + 2 + k * 13), line, f1, WHITE)
+    cv.text((70, y + 29), fit(e.sub, f2, W - 10 - 70), f2, ACC if e.playing else DIM)
+    if e.fav:
+        star(cv, W - 12, y + 9, 4.5, GOLD)
+
+
+def p_offsets(entries):
+    offs = [0]
+    for e in entries:
+        offs.append(offs[-1] + (P_GROUP if e.head else P_ROW))
+    return offs
+
+
+def p_render_list(m, toast="", pos=None):
+    cv = Canvas()
+    n = len(m.entries)
+    right = "OK: xong" if m.editing else f"{m.idx + 1}/{n}" if n else ""
+    p_header(cv, m.title, right, chev=m.chev)
+    y0, view = P_HEAD, 7 * P_ROW
+    offs = p_offsets(m.entries)
+    total = offs[-1]
+    at = m.idx if pos is None else pos
+    scroll = 0.0
+    if n:
+        i = max(0, min(n - 1, int(at)))
+        top = offs[i] + (at - i) * (offs[i + 1] - offs[i])
+        scroll = max(0.0, min(top - 2 * P_ROW, total - view))
+        hy = round(y0 + top - scroll)
+        cv.rr((4, hy, W - 7, hy + P_ROW - 2), 8, fill=SEL)
+        cv.rr((4, hy + 7, 6, hy + P_ROW - 9), 1, fill=ACC)
+    for i, e in enumerate(m.entries):
+        y = round(y0 + offs[i] - scroll)
+        if y > y0 + view or offs[i + 1] - scroll < 0 or y < y0 - P_ROW:
+            continue
+        p_draw_row(cv, e, y, i == m.idx, m.editing)
+    if not n:
+        draw_empty(cv, m)
+    if total > view:
+        th = max(10, int(view * view / total))
+        ty = y0 + int((view - th) * scroll / max(1, total - view))
+        cv.rr((W - 4, y0, W - 2, y0 + view), 1, fill=(255, 255, 255, 25))
+        cv.rr((W - 4, ty, W - 2, ty + th), 1, fill=(255, 255, 255, 140))
+    if toast:
+        toast_pill(cv, toast)
+    img = cv.done()
+    img.paste(p_header_strip(m.title, right, m.chev, (time.strftime("%H:%M"), NET[0], BATT[0])), (0, 0))
+    return img
+
+
+def p_render_videos(m, toast="", pos=None):
+    cv = Canvas()
+    n = len(m.entries)
+    right = f"{m.idx + 1}/{n}" if n else ""
+    p_header(cv, m.title, right, chev=m.chev)
+    vis, y0 = 6, P_HEAD
+    at = m.idx if pos is None else pos
+    first = max(0, min(at - 2, n - vis))
+    if n:
+        hy = round(y0 + (at - first) * P_VROW)
+        cv.rr((3, hy, W - 7, hy + P_VROW - 1), 8, fill=SEL)
+        cv.rr((3, hy + 8, 5, hy + P_VROW - 10), 1, fill=ACC)
+    for i in range(int(first), min(n, int(first) + vis + 1)):
+        p_draw_vrow(cv, m.entries[i], round(y0 + (i - first) * P_VROW))
+    if not n:
+        draw_empty(cv, m)
+    scrollbar(cv, y0, vis * P_VROW, round(first), vis, n)
+    if toast:
+        toast_pill(cv, toast)
+    img = cv.done()
+    img.paste(p_header_strip(m.title, right, m.chev, (time.strftime("%H:%M"), NET[0], BATT[0])), (0, 0))
+    return img
+
+
+def p_render_grid(m, toast="", pos=None):
+    cv = Canvas()
+    n = len(m.entries)
+    rows = (n + 1) // 2
+    sel_row = m.idx // 2
+    top = max(0, min(sel_row - 1, rows - 4)) if rows > 4 else 0
+    vis = range(top * 2, min(n, (top + 4) * 2))
+
+    def box(col, row):
+        return 8 + col * 79, P_HEAD + (row - top) * P_GPITCH
+
+    for i in vis:
+        x, y = box(i % 2, i // 2)
+        cv.rr((x, y, x + P_GW, y + P_GH), 11, fill=PANEL)
+    if n:
+        col, row = (m.idx % 2, sel_row) if pos is None else pos[:2]
+        x, y = box(col, row)
+        cv.rr((x, y, x + P_GW, y + P_GH), 11, fill=SEL, outline=ACC, width=2)
+    for i in vis:
+        x, y = box(i % 2, i // 2)
+        draw_cell(cv, m.entries[i], x, y - 1, i == m.idx)
+    if rows > 4:
+        track = 4 * P_GPITCH
+        th = max(12, track * 4 // rows)
+        ty = P_HEAD + (track - th) * top // max(1, rows - 4)
+        cv.rr((W - 3, P_HEAD, W - 2, P_HEAD + track), 0, fill=(255, 255, 255, 25))
+        cv.rr((W - 3, ty, W - 2, ty + th), 0, fill=(255, 255, 255, 140))
+    p_header(cv, m.title, "", logo=True)
+    if toast:
+        toast_pill(cv, toast)
+    return cv.done()
+
+
+def p_native_layout(m):
+    n = len(m.entries)
+    items = []
+    if m.kind == "grid":
+        rows = (n + 1) // 2
+        content_h, view_h = rows * P_GPITCH, 4 * P_GPITCH
+        for i in range(n):
+            top = max(0, min(i // 2 - 1, rows - 4)) if rows > 4 else 0
+            items.append((8 + (i % 2) * 79, (i // 2) * P_GPITCH, 75, P_GH + 1, top * P_GPITCH))
+        track = view_h
+        thumb = max(12, track * 4 // rows) if rows > 4 else 0
+        bar_x, bar_w, max_scroll = W - 3, 2, max(0, rows - 4) * P_GPITCH
+    elif m.kind == "video":
+        content_h, view_h = n * P_VROW, 6 * P_VROW
+        for i in range(n):
+            scroll = max(0, min(i * P_VROW - 2 * P_VROW, content_h - view_h))
+            items.append((3, i * P_VROW, W - 10, P_VROW - 1, scroll))
+        track = view_h
+        thumb = max(10, track * 6 // n) if n > 6 else 0
+        bar_x, bar_w, max_scroll = W - 4, 2, max(0, content_h - view_h)
+    else:
+        offs = p_offsets(m.entries)
+        content_h, view_h = offs[-1], 7 * P_ROW
+        for i, e in enumerate(m.entries):
+            if not e.head:
+                scroll = max(0, min(offs[i] - 2 * P_ROW, content_h - view_h))
+                items.append((4, offs[i], W - 11, P_ROW - 2, scroll))
+        track = view_h
+        thumb = max(10, int(view_h * view_h / content_h)) if content_h > view_h else 0
+        bar_x, bar_w, max_scroll = W - 4, 2, max(0, content_h - view_h)
+    return content_h, view_h, items, (bar_x, bar_w, track, thumb, max_scroll)
+
+
+def p_native_content(m, anim):
+    content_h, view_h, items, bar = p_native_layout(m)
+    if not items or len(items) > NAT_MAX_ITEMS or content_h > NAT_MAX_H:
+        return None
+    grid, video = m.kind == "grid", m.kind == "video"
+    imgs = []
+    for sel in (False, True):
+        if video and sel:
+            imgs.append(imgs[0])
+            continue
+        cv = Canvas(W, content_h)
+        if grid:
+            for i, e in enumerate(m.entries):
+                x, y = items[i][0], items[i][1]
+                cv.rr((x, y, x + P_GW, y + P_GH), 11, fill=PANEL)
+                draw_cell(cv, e, x, y - 1, sel)
+        elif video:
+            for i, e in enumerate(m.entries):
+                p_draw_vrow(cv, e, i * P_VROW)
+        else:
+            offs = p_offsets(m.entries)
+            for i, e in enumerate(m.entries):
+                p_draw_row(cv, e, offs[i], sel, sel and m.editing and i == m.idx)
+        imgs.append(np.ascontiguousarray(to565(cv.done())).ravel())
+    imgs = [rle16(imgs[0]), rle16(imgs[0] ^ imgs[1])]
+    accel = 0 if grid or len(items) <= ACCEL_MIN_ITEMS else 1
+    head = struct.pack(">BBHHHHHHHH", 1 if grid else 0, accel, int(ANIM_TIME * 1000) if anim else 0,
+                       len(items), content_h, view_h, *bar[:4]) + struct.pack(">H", bar[4])
+    head += b"".join(struct.pack(">HHHHH", *it) for it in items)
+    data = head + struct.pack(">I", len(imgs[0])) + imgs[0] + imgs[1]
+    return data if len(data) <= NAT_MAX_BYTES else None
+
+
+def p_native_state(m, ack):
+    cv = Canvas(W, P_HEAD)
+    if m.kind == "grid":
+        p_header(cv, m.title, "", logo=True)
+    else:
+        n = len(m.entries)
+        right = "OK: xong" if m.editing else f"{m.idx + 1}/{n}" if n else ""
+        p_header(cv, m.title, right, chev=m.chev)
+    idx = native_index(m) | (0x8000 if m.editing and m.kind != "grid" else 0)
+    return struct.pack(">HH", ack, idx) + rle_img(cv.done())
+
+
+def p_native_row_patch(m, i):
+    video = m.kind == "video"
+    hs = [P_VROW if video else (P_GROUP if e.head else P_ROW) for e in m.entries]
+    y, h = sum(hs[:i]), hs[i]
+    imgs = []
+    for sel in (False, True):
+        cv = Canvas(W, h)
+        if video:
+            p_draw_vrow(cv, m.entries[i], 0)
+        else:
+            p_draw_row(cv, m.entries[i], 0, sel, sel and m.editing and i == m.idx)
+        imgs.append(np.ascontiguousarray(to565(cv.done())).ravel())
+    a, b = rle16(imgs[0]), rle16(imgs[0] ^ imgs[1])
+    return struct.pack(">HHI", y, h, len(a)) + a + b
+
+
+P_KB_ROWS = [list("abcdefgh"), list("ijklmnop"), list("qrstuvwx"), list("yz-.,'12"), list("34567890")]
+
+
+def p_kb_top_img(kb):
+    cv = Canvas(W, KB_TOP_H)
+    p_header(cv, kb.title, "", chev=True)
+    cv.rr((6, 52, W - 6, 74), 6, fill=PANEL, outline=LINE)
+    f, txt = font(13), kb.text
+    while txt and tw(txt, f) > W - 28:
+        txt = txt[1:]
+    cv.text((13, 53), txt, f, WHITE)
+    cx = 15 + tw(txt, f)
+    cv.line([(cx, 56), (cx, 70)], ACC, 2)
+    return cv.done()
+
+
+def p_kb_key(cv, r, c, ch, y0, on):
+    x, y, fk = 1 + c * 21, y0 + 4 + r * 24, font(13, True)
+    cv.rr((x + 1, y, x + 19, y + 21), 5, fill=ACC if on else SEL)
+    cv.text((x + (20 - tw(ch, fk)) / 2, y + 2), ch, fk, WHITE)
+
+
+def p_kb_func(cv, c, label, y0, on):
+    x, y, ff = 4 + (c % 2) * 82, y0 + 128 + (c // 2) * 21, font(12, True)
+    cv.rr((x, y, x + 79, y + 18), 5, fill=ACC if on else PANEL)
+    cv.text((x + (79 - tw(label, ff)) / 2, y + 2), label, ff, WHITE)
+
+
+def p_kb_sug(cv, c, text, y0, on):
+    f, y = font(11), y0 + 2 + c * 23
+    cv.rr((6, y, W - 6, y + 20), 9, fill=ACC if on else PANEL, outline=LINE)
+    center(cv, y + 3, text, f, WHITE if on else SOFT, W - 24)
+
+
+def p_kb_keys_img(kb, sel_all):
+    cv = Canvas(W, KB_KEYS_H)
+    for r, row in enumerate(kb.ROWS):
+        for c, ch in enumerate(row):
+            p_kb_key(cv, r, c, ch, 0, sel_all)
+    for c, (label, _) in enumerate(kb.FUNC):
+        p_kb_func(cv, c, label, 0, sel_all)
+    return cv.done()
+
+
+def p_kb_sug_img(kb, sel_all):
+    cv = Canvas(W, KB_SUG_H)
+    for c, s in enumerate(kb.sug):
+        p_kb_sug(cv, c, s, 0, sel_all)
+    return cv.done()
+
+
+def p_render_keyboard(kb):
+    img = Image.new("RGB", (W, H), BG)
+    img.paste(p_kb_top_img(kb), (0, 0))
+    cv = Canvas(W, H - KB_SUG_Y)
+    for c, s in enumerate(kb.sug):
+        p_kb_sug(cv, c, s, 0, kb.r == kb.SUG and kb.c == c)
+    y0 = KB_KEYS_Y - KB_SUG_Y
+    for r, row in enumerate(kb.ROWS):
+        for c, ch in enumerate(row):
+            p_kb_key(cv, r, c, ch, y0, kb.r == r and kb.c == c)
+    for c, (label, _) in enumerate(kb.FUNC):
+        p_kb_func(cv, c, label, y0, kb.r == len(kb.ROWS) and kb.c == c)
+    img.paste(cv.done(), (0, KB_SUG_Y))
+    return img
+
+
+def p_render_power(m, toast=""):
+    cv = Canvas()
+    p_status(cv)
+    ft, fl = font(14, True), font(12, True)
+    y = 34
+    for line in wrap(m.title, ft, W - 16, 2):
+        center(cv, y, line, ft, WHITE)
+        y += 18
+    for line in wrap(getattr(m, "sub", ""), font(11), W - 16, 3):
+        center(cv, y + 2, line, font(11), DIM)
+        y += 14
+    for i, e in enumerate(m.entries):
+        sel = i == m.idx
+        by = 128 + i * 54
+        cv.rr((8, by, W - 8, by + 48), 14, fill=SEL if sel else PANEL, outline=ACC if sel else None, width=2)
+        cx, cy = 34, by + 24
+        red = sel and e.icon in ("power", "trash")
+        cv.ell((cx - 17, cy - 17, cx + 17, cy + 17), fill=ACC if red else LINE)
+        col = WHITE if sel else DIM
+        if e.icon == "close":
+            cv.line([(cx - 6, cy - 6), (cx + 6, cy + 6)], col, 2.5)
+            cv.line([(cx + 6, cy - 6), (cx - 6, cy + 6)], col, 2.5)
+        elif e.icon == "screen":
+            cv.rr((cx - 9, cy - 9, cx + 9, cy + 4), 3, outline=col, width=2)
+            cv.line([(cx, cy + 4), (cx, cy + 8)], col, 2)
+            cv.line([(cx - 5, cy + 8), (cx + 5, cy + 8)], col, 2)
+        elif e.icon == "trash":
+            cv.line([(cx - 8, cy - 6), (cx + 8, cy - 6)], col, 2)
+            cv.line([(cx - 3, cy - 6), (cx - 3, cy - 9), (cx + 3, cy - 9), (cx + 3, cy - 6)], col, 2)
+            cv.line([(cx - 6, cy - 3), (cx - 4, cy + 9), (cx + 4, cy + 9), (cx + 6, cy - 3)], col, 2)
+        else:
+            power_glyph(cv, cx, cy + 1, 9, col, 2.5)
+        cv.text((60, by + 15), fit(e.label, fl, W - 72), fl, col)
+    center(cv, H - 18, "Xoay: chọn · Bấm: OK", font(10), DIM)
+    if toast:
+        toast_pill(cv, toast)
+    return cv.done()
+
+
+def p_render_power_off(phase=0.0, arc=True):
+    cv = Canvas()
+    cx, cy = W / 2, 120
+    box = (cx - 32, cy - 32, cx + 32, cy + 32)
+    cv.ell(box, fill=PANEL)
+    cv.ell(box, outline=LINE, width=3)
+    a = -90 + phase * 360
+    if arc:
+        cv.bd.arc(tuple(v * 2 for v in box), a, a + 240, fill=ACC, width=6)
+    power_glyph(cv, cx, cy + 1, 13, WHITE, 3)
+    center(cv, 176, "Đang tắt thiết bị…", font(15, True), WHITE)
+    center(cv, 200, "Bấm núm để bật lại", font(12), DIM)
+    return cv.done()
+
+
+def p_pack_power_off():
+    spin = _shape(1, 32, W // 2, 120, 3, 240, ACC, ACC)
+    return pack_anim_frame(p_render_power_off(0.0, arc=False), [spin], 1000)
+
+
+def p_render_web(url, pin):
+    cv = Canvas()
+    p_status(cv)
+    f1, f2, f3 = font(14, True), font(11), font(10)
+    center(cv, 28, "Quét để mở" if qrcode else "Điều khiển web", f1, WHITE)
+    y = 56
+    if qrcode:
+        qr = qrcode.QRCode(border=2, box_size=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(f"{url}/#p={pin}" if pin else url)
+        qr.make(fit=True)
+        mat = qr.get_matrix()
+        n = len(mat)
+        small = Image.new("L", (n, n), 255)
+        small.putdata([0 if v else 255 for row in mat for v in row])
+        side = n * max(1, 154 // n)
+        cv.paste(small.resize((side, side), Image.NEAREST).convert("RGB"), ((W - side) // 2, y))
+        y += side + 10
+    else:
+        center(cv, y + 20, "Cài qrcode để hiện mã QR", f3, GOLD)
+        y += 60
+    host = url.replace("https://", "").replace("http://", "")
+    for line in wrap(host, f2, W - 12, 2) if " " in host else [fit(host, f2, W - 12)]:
+        center(cv, y, line, f2, (220, 225, 238))
+        y += 16
+    if pin:
+        center(cv, y + 2, f"Mã PIN: {pin}", font(13, True), WHITE)
+    center(cv, H - 18, "Bấm núm để quay lại", f3, DIM)
+    return cv.done()
+
+
+def p_render_message(title, text, hint="Bấm nút bất kỳ để quay lại", kind=None):
+    kind = kind or msg_kind(title)
+    cv = Canvas()
+    p_status(cv)
+    msg_icon(cv, kind, W / 2, 58, 24)
+    f1, f2, f3 = font(14, True), font(11), font(10)
+    y = 94
+    for line in wrap(title, f1, W - 14, 3):
+        center(cv, y, line, f1, WHITE)
+        y += 18
+    y += 8
+    lines = []
+    for p in str(text).split("\n"):
+        if p.strip():
+            lines += wrap(p.strip(), f2, W - 16, 4)
+    for line in lines[:max(0, (H - 34 - y) // 14)]:
+        center(cv, y, line, f2, SOFT)
+        y += 14
+    if hint:
+        for i, line in enumerate(wrap(hint, f3, W - 10, 2)):
+            center(cv, H - 30 + i * 13, line, f3, DIM)
+    return cv.done()
+
+
+def p_render_searching(title, phase=0.0, rects=True):
+    cv = Canvas()
+    cv.rr((0, 0, W, 45), 0, fill=PANEL)
+    cv.rr((0, 45, W, 45), 0, fill=LINE)
+    p_status(cv)
+    icon(cv, "search", 15, 31, ACC)
+    f = font(12, True)
+    cv.text((28, 23), fit(title, f, W - 34), f, WHITE)
+    if rects:
+        for i in range(5):
+            y = 54 + i * 45
+            t = 0.5 + 0.5 * math.sin(phase * 2 * math.pi - i * 0.9)
+            c, l = mix(SK_A, SK_B, t), mix(SK_LA, SK_LB, t)
+            cv.rr((9, y, 64, y + 31), 5, fill=c)
+            cv.rr((70, y + 3, 158, y + 11), 4, fill=c)
+            cv.rr((70, y + 19, 126, y + 25), 3, fill=l)
+    center(cv, H - 18, "Bấm núm để hủy", font(10), DIM)
+    return cv.done()
+
+
+def p_pack_skeleton(title):
+    shapes = []
+    for i in range(5):
+        y, off = 54 + i * 45, int(-i * 900)
+        shapes.append(_shape(0, 5, 9, y, 56, 32, SK_A, SK_B, off))
+        shapes.append(_shape(0, 4, 70, y + 3, 89, 9, SK_A, SK_B, off))
+        shapes.append(_shape(0, 3, 70, y + 19, 57, 7, SK_LA, SK_LB, off))
+    return pack_anim_frame(p_render_searching(title, 0.0, rects=False), shapes, 1200)
+
+
+def p_render_loading(item, music=False):
+    cv = Canvas()
+    p_status(cv)
+    tx, ty, tw_, th_ = 8, 46, 154, 87
+    th = get_thumb(item["id"])
+    if th:
+        cv.paste(th[0].resize((tw_, th_), Image.LANCZOS), (tx, ty), _round_mask(tw_, th_, 8))
+    else:
+        cv.rr((tx, ty, tx + tw_ - 1, ty + th_ - 1), 8, fill=PANEL)
+        icon(cv, "play", tx + tw_ / 2, ty + th_ / 2, DIM)
+    head = "Đang mở đài…" if is_radio(item) else "Đang tải nhạc…" if music else "Đang tải video…"
+    center(cv, 148, head, font(14, True), WHITE)
+    y = 176
+    for line in wrap(item.get("title", ""), font(12), W - 16, 4):
+        center(cv, y, line, font(12), (225, 229, 240))
+        y += 17
+    ch = item.get("channel", "")
+    if ch:
+        center(cv, y + 4, ch, font(11), DIM)
+    center(cv, H - 18, "Bấm núm để hủy", font(10), DIM)
+    return cv.done()
+
+
+def p_video_top(note="", h=28):
+    cv = Canvas(W, h, (0, 0, 0))
+    d = (28 - h) // 2
+    if note:
+        f = font(11, True)
+        text = fit(note, f, W - 24)
+        w = tw(text, f) + 18
+        cv.rr(((W - w) / 2, 3 - min(d, 2), (W + w) / 2, 24 - d - min(d, 2)), 9, fill=BG, outline=ACC)
+        cv.text(((W - tw(text, f)) / 2, 6 - d), text, f, WHITE)
+    else:
+        p_status(cv, (h - 10) // 2 if h < 28 else 7)
+    return cv.done()
+
+
+def p_next_items():
+    out = list(app.queue[:2])
+    if len(out) < 2 and app.ctx:
+        i = app._peek_next()
+        if i is not None:
+            more = [app.ctx[i]]
+            if not app.store.d.get("shuffle") and i + 1 < len(app.ctx):
+                more.append(app.ctx[i + 1])
+            out += more
+    return out[:2]
+
+
+def p_render_hud(item, pos, paused, preview=False, thumbs=True):
+    cv = Canvas(W, HUD_H, BG)
+    f1, f2 = font(13, True), font(11)
+    y = 6
+    for line in wrap(item.get("title", ""), f1, W - 16, 2):
+        cv.text((8, y), line, f1, WHITE)
+        y += 17
+    cv.text((8, 42), fit(item.get("channel", ""), f2, W - 16), f2, DIM)
+    dur = item.get("dur") or 0
+    cv.rr((8, 61, W - 8, 64), 2, fill=(70, 78, 104))
+    if dur:
+        x = max(11, 8 + (W - 16) * min(1.0, pos / dur))
+        cv.rr((8, 61, x, 64), 2, fill=ACC)
+        cv.ell((x - 4, 58, x + 4, 66), fill=WHITE)
+    tot = fmt_time(dur) if dur else "--:--"
+    cv.text((8, 69), fmt_time(pos), f2, GOLD if preview else WHITE)
+    cv.text((W - 8 - tw(tot, f2), 69), tot, f2, SOFT)
+    if paused:
+        cv.rr((W / 2 - 6, 70, W / 2 - 2, 82), 1, fill=GOLD)
+        cv.rr((W / 2 + 2, 70, W / 2 + 6, 82), 1, fill=GOLD)
+    nxt = p_next_items()
+    if nxt:
+        cv.text((8, 90), "TIẾP THEO", font(10, True), DIM)
+    for i, it in enumerate(nxt):
+        yy = 108 + i * 42
+        th = get_thumb(it["id"]) if thumbs else None
+        if th:
+            cv.paste(th[1], (8, yy + 2), TMASK)
+        elif thumbs:
+            cv.rr((8, yy + 2, 63, yy + 33), 5, fill=PANEL)
+        x = 70 if thumbs else 8
+        for k, line in enumerate(wrap(it.get("title", ""), f2, W - 8 - x, 2)):
+            cv.text((x, yy + 3 + k * 14), line, f2, SOFT)
+    return cv.done()
+
+
+def p_video_layer(item, pos, paused, preview):
+    return (layer_payload(0, 0, HUD_Y, p_render_hud(item, pos, paused, preview))
+            or layer_payload(0, 0, HUD_Y, p_render_hud(item, pos, paused, preview, thumbs=False)))
+
+
+def p_vert_bar(item, pos, paused, preview):
+    h = 52
+    cv = Canvas(W, h, BG)
+    f1, f2 = font(11, True), font(11)
+    cv.text((8, 3), fit(item.get("title", ""), f1, W - 16), f1, WHITE)
+    dur = item.get("dur") or 0
+    cv.rr((8, 23, W - 8, 27), 2, fill=(70, 78, 104))
+    if dur:
+        x = 8 + (W - 16) * min(1.0, pos / dur)
+        cv.rr((8, 23, max(11, x), 27), 2, fill=ACC)
+        cv.ell((x - 4, 21, x + 4, 29), fill=WHITE)
+    cv.text((8, 33), fmt_time(pos), f2, GOLD if preview else WHITE)
+    tot = fmt_time(dur) if dur else "--:--"
+    cv.text((W - 8 - tw(tot, f2), 33), tot, f2, SOFT)
+    if paused:
+        cv.poly([(W / 2 - 4, 33), (W / 2 - 4, 46), (W / 2 + 6, 39.5)], WHITE)
+    return layer_payload(0, 0, H - h, cv.done())
+
+
+P_ART = {}
+
+
+def p_render_music(item, pos, paused, preview, volume, note="", buffering=False, native=False):
+    cv = Canvas()
+    p_status(cv, at_clock=False)
+    if note:
+        fn = font(10, True)
+        cv.text((8, 6), fit(note, fn, 104), fn, GOLD)
+    else:
+        status = "ĐANG ĐỆM…" if buffering else ("TẠM DỪNG" if paused else "ĐANG PHÁT")
+        cv.text((8, 6), status, font(10, True), GOLD if (paused or buffering) else ACC)
+    size = 130
+    th = get_thumb(item["id"])
+    if th:
+        art = P_ART.get(item["id"])
+        if art is None:
+            w, h = th[0].size
+            e = min(w, h)
+            art = th[0].crop(((w - e) // 2, (h - e) // 2, (w + e) // 2, (h + e) // 2)).resize((size, size),
+                                                                                            Image.LANCZOS)
+            if len(P_ART) > 20:
+                P_ART.clear()
+            P_ART[item["id"]] = art
+        cv.paste(art, (20, 28), _round_mask(size, size, 12))
+    else:
+        cv.rr((20, 28, 149, 157), 12, fill=PANEL)
+        cv.ell((55, 63, 115, 123), fill=(255, 255, 255, 14))
+        icon(cv, "note", 85, 93, DIM)
+    y = 164
+    for line in wrap(item.get("title", ""), font(14, True), W - 16, 2):
+        center(cv, y, line, font(14, True), WHITE)
+        y += 18
+    center(cv, y + 1, item.get("channel", ""), font(11), DIM)
+    for i in range(VIZ_BARS):
+        bx = 5 + i * 5
+        cv.rr((bx, 247, bx + 3, 248), 0, fill=LINE)
+    f = font(11)
+    dur = item.get("dur") or 0
+    live = is_radio(item)
+    by, bx0, bx1 = 258, 10, W - 10
+    cv.rr((bx0, by - 2, bx1, by + 2), 2, fill=ACC if live else (70, 78, 104))
+    if dur and not native:
+        px = max(bx0 + 3, bx0 + (bx1 - bx0) * min(1.0, pos / dur))
+        cv.rr((bx0, by - 2, px, by + 2), 2, fill=ACC)
+        cv.ell((px - 5, by - 5, px + 5, by + 5), fill=WHITE)
+    tot = "TRỰC TIẾP" if live else fmt_time(dur) if dur else "--:--"
+    if not native:
+        cv.text((bx0, by + 7), fmt_time(pos), f, GOLD if preview else WHITE)
+    cv.text((bx1 - tw(tot, f), by + 7), tot, f, SOFT)
+    cx, cy = W / 2, by + 15
+    if paused:
+        cv.poly([(cx - 5, cy - 8), (cx - 5, cy + 8), (cx + 8, cy)], WHITE)
+    else:
+        cv.rr((cx - 6, cy - 8, cx - 2, cy + 8), 1, fill=WHITE)
+        cv.rr((cx + 2, cy - 8, cx + 6, cy + 8), 1, fill=WHITE)
+    draw_speaker(cv, 12, 303, volume)
+    label = f"{volume}%"
+    cv.text((W - 10 - tw(label, f), 295), label, f, WHITE)
+    cv.rr((34, 301, 124, 305), 2, fill=(70, 78, 104))
+    if volume > 0:
+        cv.rr((34, 301, 34 + max(4, 90 * volume / 100), 305), 2, fill=WHITE)
+    return cv.done()
+
+
+def p_page_dots(cv, page):
+    for i in range(CLOCK_PAGES):
+        x = W / 2 + (i - (CLOCK_PAGES - 1) / 2) * 12
+        cv.ell((x - 2.5, 309, x + 2.5, 314), fill=ACC if i == page else LINE)
+
+
+def p_render_clock(t, w, city):
+    cv = Canvas()
+    p_status(cv, at_clock=False)
+    center(cv, 36, f"{t.tm_hour:02d}:{t.tm_min:02d}", font(52, True), WHITE, W)
+    center(cv, 106, WEEKDAYS[t.tm_wday], font(16, True), SOFT)
+    center(cv, 128, f"{t.tm_mday:02d}/{t.tm_mon:02d}/{t.tm_year}", font(13), SOFT)
+    ld, lm, ly, leap = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
+    special = holiday_of(t.tm_mday, t.tm_mon, t.tm_year) or ("Mùng 1" if ld == 1 else "Rằm" if ld == 15 else "")
+    cv.rr((12, 154, W - 12, 196), 10, fill=(255, 196, 0, 36))
+    center(cv, 159, f"Âm lịch {ld}/{lm}{' nhuận' if leap else ''}", font(12), GOLD, W - 30)
+    center(cv, 176, special or f"Năm {year_name(ly)}", font(12), GOLD, W - 30)
+    cv.rr((8, 206, W - 8, 296), 12, fill=PANEL)
+    if w:
+        ft, temp = font(22, True), f"{round(w['t'])}°C"
+        x0 = (W - 42 - tw(temp, ft)) / 2
+        weather_icon(cv, w["code"], x0 + 14, 234)
+        cv.text((x0 + 42, 222), temp, ft, WHITE)
+        center(cv, 254, f"{wmo_text(w['code'])} · {round(w['lo'])}° – {round(w['hi'])}°", font(11), DIM, W - 24)
+        center(cv, 273, CITIES[city][0], font(11, True), SOFT, W - 24)
+    else:
+        center(cv, 232, CITIES[city][0], font(12, True), SOFT, W - 24)
+        center(cv, 254, "Đang lấy thời tiết…", font(11), DIM)
+    p_page_dots(cv, PAGE_CLOCK)
+    return cv.done()
+
+
+def p_render_forecast(w, city):
+    cv = Canvas()
+    p_header(cv, CITIES[city][0], f"{FORECAST_DAYS} ngày")
+    days = (w or {}).get("days") or []
+    if not days:
+        center(cv, 150, "Đang lấy dự báo…", font(12), DIM)
+    else:
+        f30, fb, fs = font(30, True), font(12, True), font(11)
+        blue = (90, 160, 255)
+        cv.rr((8, 52, W - 8, 150), 12, fill=SEL)
+        temp = f"{round(w['t'])}°"
+        x0 = (W - 42 - tw(temp, f30)) / 2
+        weather_icon(cv, w["code"], x0 + 14, 78)
+        cv.text((x0 + 42, 58), temp, f30, WHITE)
+        center(cv, 104, wmo_text(w["code"]), fs, SOFT)
+        if days[0].get("rain") is not None:
+            center(cv, 124, f"Mưa {round(days[0]['rain'])}%", fs, blue)
+        for i, d in enumerate(days[1:FORECAST_DAYS]):
+            y = 160 + i * 28
+            yy, mm, dd = map(int, d["date"].split("-"))
+            name = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][date(yy, mm, dd).weekday()]
+            cv.text((10, y), name, fb, WHITE)
+            col = GOLD if d["code"] <= 1 else (200, 208, 225) if d["code"] < 51 else blue
+            cv.ell((36, y + 4, 46, y + 14), fill=col)
+            if d.get("rain") is not None:
+                cv.rr((54, y + 7, 96, y + 11), 2, fill=LINE)
+                cv.rr((54, y + 7, 54 + max(3, 42 * d["rain"] / 100), y + 11), 2, fill=blue)
+            lo, hi = f"{round(d['lo'])}°", f"{round(d['hi'])}°"
+            cv.text((W - 8 - tw(lo, fs), y), lo, fs, DIM)
+            cv.text((W - 14 - tw(lo, fs) - tw(hi, fs), y), hi, fs, WHITE)
+    p_page_dots(cv, PAGE_WEATHER)
+    return cv.done()
+
+
+def p_render_calendar(t, offset):
+    cv = Canvas()
+    year, month = divmod(t.tm_year * 12 + t.tm_mon - 1 + offset, 12)
+    month += 1
+    first = date(year, month, 1)
+    count = (date(year + month // 12, month % 12 + 1, 1) - first).days
+    fh, fd, fl = font(10, True), font(12, True), font(8)
+    p_status(cv)
+    center(cv, 28, f"Tháng {month}/{year}", font(14, True), WHITE)
+    cv.poly([(14, 37), (20, 33), (20, 41)], DIM)
+    cv.poly([(W - 14, 37), (W - 20, 33), (W - 20, 41)], DIM)
+    cw = (W - 2) / 7
+    for i, name in enumerate(["T2", "T3", "T4", "T5", "T6", "T7", "CN"]):
+        cv.text((1 + cw * i + (cw - tw(name, fh)) / 2, 52), name, fh, ACC if i == 6 else DIM)
+    note = ""
+    for day in range(1, count + 1):
+        row, col = divmod(first.weekday() + day - 1, 7)
+        x, y = 1 + cw * col, 68 + row * 35
+        ld, lm, _, _ = solar2lunar(day, month, year)
+        hol = holiday_of(day, month, year)
+        today = offset == 0 and day == t.tm_mday
+        if today:
+            cv.rr((x + 1, y, x + cw - 1, y + 32), 7, fill=ACC)
+            note = hol
+        num = WHITE if today else (255, 107, 97) if hol or col == 6 else WHITE
+        cv.text((x + (cw - tw(str(day), fd)) / 2, y + 2), str(day), fd, num)
+        lunar = f"{ld}/{lm}" if ld == 1 else str(ld)
+        lc = (255, 232, 228) if today else GOLD if ld in (1, 15) else DIM
+        cv.text((x + (cw - tw(lunar, fl)) / 2, y + 19), lunar, fl, lc)
+    if offset:
+        note = "Giữ núm + xoay: đổi tháng"
+    else:
+        ld, lm, ly, _ = solar2lunar(t.tm_mday, t.tm_mon, t.tm_year)
+        note = note or f"Âm lịch {ld}/{lm} {year_name(ly)}"
+    cv.rr((6, 283, W - 6, 301), 8, fill=(255, 196, 0, 36))
+    center(cv, 285, note, fh, GOLD, W - 20)
+    p_page_dots(cv, PAGE_CALENDAR)
+    return cv.done()
+
+
+def p_render_pc(st, hist):
+    cv = Canvas()
+    p_header(cv, "Máy tính")
+    fs, fp = font(11), font(15, True)
+    if psutil is None:
+        center(cv, 130, "Chưa cài psutil", font(14, True), GOLD)
+        center(cv, 154, "Xem cách cài trên web", fs, DIM)
+    elif not st:
+        center(cv, 150, "Đang đo…", font(12), DIM)
+    else:
+        def ring(name, pct, cx, cy, r):
+            col = ACC if pct >= 85 else GOLD
+            cv.ell((cx - r, cy - r, cx + r, cy + r), outline=LINE, width=5)
+            end = -90 + 3.6 * min(100.0, max(1.0, pct))
+            cv.bd.arc(((cx - r) * 2, (cy - r) * 2, (cx + r) * 2, (cy + r) * 2), -90, end, fill=col, width=10)
+            label = f"{pct:.0f}%"
+            cv.text((cx - tw(label, fp) / 2, cy - 10), label, fp, WHITE)
+            cv.text((cx - tw(name, fs) / 2, cy + r + 2), name, fs, SOFT)
+
+        ring("CPU", st["cpu"], W / 2, 86, 30)
+        ring("RAM", st["ram"], 45, 160, 24)
+        ring("Ổ đĩa", st["disk"], 125, 160, 24)
+        center(cv, 201, f"{st['used']:.1f}/{st['total']:.0f} GB", fs, DIM)
+        green = (52, 199, 89)
+        cv.rr((8, 218, W - 8, 302), 9, fill=PANEL)
+        cv.poly([(18, 228), (26, 228), (22, 234)], green)
+        cv.text((32, 223), fmt_rate(st["down"]), fs, green)
+        cv.poly([(18, 250), (26, 250), (22, 244)], GOLD)
+        cv.text((32, 240), fmt_rate(st["up"]), fs, GOLD)
+        if len(hist) > 1:
+            step = (W - 32) / 59
+            pts = [(W - 16 - (len(hist) - 1 - i) * step, 297 - 34 * v / 100) for i, v in enumerate(hist)]
+            cv.line(pts, ACC, 1.5)
+    p_page_dots(cv, PAGE_PC)
+    return cv.done()
+
+
+def p_x_draw_news(items, start, sel=None):
+    cv = Canvas()
+    n = len(items or [])
+    p_header(cv, "Tin mới", f"{sel + 1}/{n}" if sel is not None else "")
+    if not n:
+        center(cv, 150, "Đang lấy tin…", font(12), DIM)
+    f, fn = font(11), font(10, True)
+    for i, it in enumerate((items or [])[start:start + 3]):
+        idx = start + i
+        y = 50 + i * 82
+        on = idx == sel or (sel is None and i == 0)
+        cv.rr((4, y, W - 4, y + 78), 9, fill=SEL if idx == sel else PANEL,
+              outline=ACC if idx == sel else None, width=1.5)
+        cv.ell((9, y + 5, 25, y + 21), fill=ACC if on else LINE)
+        num = str(idx + 1)
+        cv.text((17 - tw(num, fn) / 2, y + 7), num, fn, WHITE)
+        cv.text((31, y + 7), fit(it["src"], fn, W - 40), fn, DIM)
+        for k, line in enumerate(wrap(it["title"], f, W - 20, 4)):
+            cv.text((10, y + 23 + k * 13), line, f, WHITE)
+    if sel is None:
+        p_page_dots(cv, PG_NEWS)
+    else:
+        center(cv, 303, "Bấm: đọc · Giữ: thoát", font(10), DIM)
+    return cv.done()
+
+
+def p_x_draw_news_read(items, sel, scroll):
+    n = len(items)
+    it = items[sel % n]
+    cv = Canvas()
+    p_header(cv, it["src"] or "Tin mới", f"{sel % n + 1}/{n}", chev=True)
+    lines = news_of(it)
+    scroll = min(scroll, max(0, len(lines) - NEWS_VIS))
+    ft, fm, fd = font(13, True), font(11), font(12)
+    for i, (text, kind) in enumerate(lines[scroll:scroll + NEWS_VIS]):
+        y = 50 + i * 17
+        if kind == "t":
+            cv.text((10, y), text, ft, WHITE)
+        elif kind == "m":
+            cv.text((10, y + 1), fit(text, fm, W - 18), fm, GOLD)
+        else:
+            cv.text((10, y), text, fd, SOFT)
+    scrollbar(cv, 50, NEWS_VIS * 17, scroll, NEWS_VIS, len(lines))
+    center(cv, 301, "Xoay: cuộn · Bấm: quay lại", font(10), DIM)
+    return cv.done()
+
+
+def p_x_draw_money():
+    cv = Canvas()
+    p_header(cv, "Vàng, tỷ giá")
+    g, x = x_cached("vang", x_gold, 600), x_cached("tygia", x_fx, 900)
+    fl, fb, fc = font(11), font(22, True), font(12, True)
+    green = (52, 199, 89)
+    for i in range(2):
+        by = 52 + i * 66
+        cv.rr((6, by, W - 6, by + 60), 10, fill=PANEL)
+        cv.rr((6, by + 8, 8, by + 52), 1, fill=GOLD)
+        if g and i < len(g):
+            name, buy, sell = g[i]
+            cv.text((16, by + 5), fit(f"{name} · triệu/lượng", fl, W - 30), fl, DIM)
+            cv.text((16, by + 15), f"{sell / 1e6:.1f}", fb, GOLD)
+            cv.text((16, by + 41), f"Mua {buy / 1e6:.1f}", fl, DIM)
+            d = sell - GOLD_PREV.get(name, sell)
+            if d:
+                s = f"{abs(d) / 1e6:.2f}"
+                col = green if d > 0 else ACC
+                rx = W - 14 - tw(s, fl)
+                cv.text((rx, by + 24), s, fl, col)
+                a, b = (by + 35, by + 28) if d > 0 else (by + 28, by + 35)
+                cv.poly([(rx - 12, a), (rx - 4, a), (rx - 8, b)], col)
+        elif not g:
+            cv.text((16, by + 22), "Đang lấy…", fl, DIM)
+    rows = x or []
+    for i in range(4):
+        by = 188 + i * 29
+        cv.rr((6, by, W - 6, by + 25), 8, fill=PANEL)
+        if i < len(rows):
+            code, _, sell = rows[i]
+            s = str(sell).replace(".00", "")
+            cv.text((16, by + 4), code, fc, WHITE)
+            cv.text((W - 16 - tw(s, font(12)), by + 4), s, font(12), SOFT)
+    if not rows:
+        center(cv, 232, "Đang lấy tỷ giá…", font(11), DIM)
+    p_page_dots(cv, PG_MONEY)
+    return cv.done()
+
+
+def p_x_draw_photo(path, i=0, n=0):
+    if path:
+        try:
+            with Image.open(path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im = ImageOps.pad(im, (W, H), color=(0, 0, 0))
+            photo_chip(im, 8, H - 30, time.strftime("%H:%M"), font(12, True))
+            if n > 1:
+                f2 = font(11, True)
+                label = f"{i + 1}/{n}"
+                photo_chip(im, W - 8 - int(tw(label, f2)) - 18, 8, label, f2)
+            return im
+        except Exception as e:
+            dbg("[anh]", path.name, e)
+    return draw_no_media("Chưa có ảnh", "Thêm ở tab Ảnh trên web", PG_PHOTO)
+
+
+_land_header_strip = header_strip
+
+
+def _dual(name):
+    land, port = globals()[name], globals()["p_" + name]
+
+    def pick(*a, **k):
+        return (port if W < H else land)(*a, **k)
+    globals()[name] = pick
+
+
+for _name in ("draw_empty", "draw_status", "header", "header_strip", "draw_row", "draw_vrow", "page_dots",
+              "render_list", "render_videos", "render_grid", "render_power", "render_power_off",
+              "pack_power_off", "native_layout", "native_content", "native_state", "native_row_patch",
+              "kb_top_img", "kb_keys_img", "kb_sug_img", "render_keyboard", "render_web",
+              "render_message", "render_searching", "pack_skeleton", "render_loading", "render_hud",
+              "render_music", "render_clock", "render_forecast", "render_calendar", "render_pc",
+              "x_draw_news", "x_draw_news_read", "x_draw_money", "x_draw_photo"):
+    _dual(_name)
+
+
+def wifi_bars(rssi, prev):
+    def level(v):
+        return 4 if v >= -55 else 3 if v >= -67 else 2 if v >= -75 else 1
+    if not prev:
+        return level(rssi)
+    return min(max(prev, level(rssi - WIFI_HYST)), level(rssi + WIFI_HYST))
+
+
 def net_watch():
     shown = None
     while True:
@@ -6660,7 +7980,7 @@ def net_watch():
             rssi, at = RSSI
             bars = 0
             if time.time() - at < 8:
-                bars = 4 if rssi >= -55 else 3 if rssi >= -67 else 2 if rssi >= -75 else 1
+                bars = wifi_bars(rssi, NET[0])
             NET[0] = bars
             state = (bars, time.strftime("%H:%M"), BATT[0])
             app = globals().get("app")
