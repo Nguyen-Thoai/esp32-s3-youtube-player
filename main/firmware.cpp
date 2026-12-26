@@ -47,7 +47,7 @@ volatile bool serialLog = false;
 #define PIN_I2S_DIN 3
 
 #define AUDIO_RATE 16000
-#define ABUF_SZ (1536 * 1024)
+#define ABUF_SZ (768 * 1024)
 #define AMAX 4096
 #define START_MS 600
 #define REBUF_MS 1500
@@ -2945,7 +2945,6 @@ static bool chkPsram(char* d, size_t n) {
   return ramOk && mb > 0;
 }
 static bool chkAudio(char* d, size_t n) {
-  audioOk = audioInit();
   snprintf(d, n, " %ukHz", (unsigned)(AUDIO_RATE / 1000));
   return audioOk;
 }
@@ -3069,6 +3068,8 @@ void setup() {
   tft.setRotation((baseRot + rotNow) & 3);
   tft.setBrightness(200);
   tft.fillScreen(TFT_BLACK);
+
+  audioOk = audioInit();
 
   for (int i = 0; i < NUI; i++) {
     uiBuf[i] = allocBig(UIMAX);
