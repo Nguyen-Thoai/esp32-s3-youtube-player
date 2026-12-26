@@ -66,9 +66,10 @@ const size_t LBUF_SZ = 24576;
 const size_t VR_SZ = 4096 * 1024;
 const int VQ_N = 220;
 const int NUI = 3;
-const int SCR_W = 320, SCR_H = 170;
+int SCR_W = 320, SCR_H = 170;
 const uint16_t KEYC = 0xF81F;
 const uint32_t AUDIO_FALLBACK_MS = 15000;
+const uint32_t PORTAL_AFTER_MS = 60000;
 
 struct Key {
   int8_t pin;
@@ -88,7 +89,8 @@ struct Assembly {
 
 typedef bool (*CheckFn)(char*, size_t);
 
-const int NAT_H_MAX = 720, NAT_ITEMS = 64, NAT_HDR_H = 31;
+int NAT_H_MAX = 720, NAT_HDR_H = 31;
+const int NAT_ITEMS = 64;
 struct NItem { uint16_t x, y, w, h, scroll; };
 struct NMenu {
   uint8_t grid, accel;
@@ -293,7 +295,8 @@ volatile int32_t swBase = 0;
 volatile int64_t swT0 = 0;
 volatile uint32_t decEmaUs = 20000;
 
-const int VIZ_N = 32, VIZ_Y = 99, VIZ_H = 32, VIZ_BASE = 130 - VIZ_Y;
+int VIZ_Y = 99;
+const int VIZ_N = 32, VIZ_H = 32, VIZ_BASE = 31;
 const int VFFT = 1024, VRING = 8192;
 const uint32_t VIZ_MS = 16;
 int16_t* vizRing = nullptr;
@@ -338,6 +341,10 @@ uint32_t vWpos = 0;
 SemaphoreHandle_t vMtx;
 volatile bool redraw = false;
 volatile bool videoMode = false;
+
+volatile uint8_t rotWant = 0;
+volatile uint8_t rotNow = 0;
+uint8_t baseRot = 1;
 
 volatile uint32_t stShown = 0;
 volatile uint32_t stDropped = 0;
@@ -446,7 +453,8 @@ void commitUI(int i, uint32_t len, char kind) {
   wakeDisplay();
 }
 
-const int PROG_Y0 = 133, PROG_H = 28;
+int PROG_Y0 = 133, PROG_X0 = 12, PROG_X1 = 308, PROG_BY = 138;
+const int PROG_H = 28;
 const uint16_t C_BG = 0x0862, C_PANEL = 0x10C4, C_SEL = 0x2148, C_ACC = 0xFA27, C_WHITE = 0xF7DF;
 
 static inline uint16_t mix565(uint16_t a, uint16_t b, int t) {
@@ -476,20 +484,20 @@ static int rrCover(int px, int py, int w, int h, int r) {
 
 static void natCompose(uint16_t* out, const uint16_t* hdr, const uint16_t* a, const uint16_t* b,
                        const NMenu& m, int idx, const NRect& rc) {
-  memcpy(out, hdr, (size_t)320 * NAT_HDR_H * 2);
+  memcpy(out, hdr, (size_t)SCR_W * NAT_HDR_H * 2);
   int scroll = (int)(rc.scroll + 0.5f);
   int viewEnd = NAT_HDR_H + m.viewH;
-  if (viewEnd > 170) viewEnd = 170;
-  for (int y = NAT_HDR_H; y < 170; y++) {
+  if (viewEnd > SCR_H) viewEnd = SCR_H;
+  for (int y = NAT_HDR_H; y < SCR_H; y++) {
     int cy = y - NAT_HDR_H + scroll;
-    uint16_t* d = out + y * 320;
-    if (y < viewEnd && cy < m.contentH) memcpy(d, a + cy * 320, 640);
-    else for (int x = 0; x < 320; x++) d[x] = C_BG;
+    uint16_t* d = out + y * SCR_W;
+    if (y < viewEnd && cy < m.contentH) memcpy(d, a + cy * SCR_W, (size_t)SCR_W * 2);
+    else for (int x = 0; x < SCR_W; x++) d[x] = C_BG;
   }
   const NItem& s = m.it[idx];
   for (int cy = s.y; cy < s.y + s.h && cy < m.contentH; cy++) {
     int y = cy - scroll + NAT_HDR_H;
-    if (y >= NAT_HDR_H && y < viewEnd) memcpy(out + y * 320 + s.x, b + cy * 320 + s.x, (size_t)s.w * 2);
+    if (y >= NAT_HDR_H && y < viewEnd) memcpy(out + y * SCR_W + s.x, b + cy * SCR_W + s.x, (size_t)s.w * 2);
   }
   int hx = (int)(rc.x + 0.5f), hy = (int)(rc.y - rc.scroll + 0.5f) + NAT_HDR_H;
   int hw = (int)(rc.w + 0.5f), hh = (int)(rc.h + 0.5f);
@@ -500,11 +508,11 @@ static void natCompose(uint16_t* out, const uint16_t* hdr, const uint16_t* a, co
     bool edgeRow = py < rad || py >= hh - rad;
     for (int px = 0; px < hw; px++) {
       int x = hx + px;
-      if (x < 0 || x >= 320) continue;
+      if (x < 0 || x >= SCR_W) continue;
       bool edge = px < rad || px >= hw - rad;
       int outer = (edge && edgeRow) ? rrCover(px, py, hw, hh, rad) : 256;
       if (!outer) continue;
-      uint16_t base = out[y * 320 + x];
+      uint16_t base = out[y * SCR_W + x];
       uint16_t c = natTint(base);
       if (m.grid && (edgeRow || edge)) {
         int inner = rrCover(px - 2, py - 2, hw - 4, hh - 4, rad - 2);
@@ -512,16 +520,16 @@ static void natCompose(uint16_t* out, const uint16_t* hdr, const uint16_t* a, co
       } else if (!m.grid && px < 3 && py >= 5 && py <= hh - 6) {
         c = C_ACC;
       }
-      out[y * 320 + x] = outer >= 256 ? c : mix565(base, c, outer);
+      out[y * SCR_W + x] = outer >= 256 ? c : mix565(base, c, outer);
     }
   }
   if (m.barThumb && m.maxScroll) {
     int ty = NAT_HDR_H + (m.barTrack - m.barThumb) * scroll / m.maxScroll;
-    for (int y = NAT_HDR_H; y <= NAT_HDR_H + m.barTrack && y < 170; y++)
+    for (int y = NAT_HDR_H; y <= NAT_HDR_H + m.barTrack && y < SCR_H; y++)
       for (int x = m.barX; x < m.barX + m.barW; x++) {
-        uint16_t p = mix565(out[y * 320 + x], 0xFFFF, 25);
+        uint16_t p = mix565(out[y * SCR_W + x], 0xFFFF, 25);
         if (y >= ty && y <= ty + m.barThumb) p = mix565(p, 0xFFFF, 140);
-        out[y * 320 + x] = p;
+        out[y * SCR_W + x] = p;
       }
   }
 }
@@ -539,8 +547,8 @@ static NRect natLerp(const NRect& a, const NRect& b, float t) {
 
 static void progDraw(uint16_t* out, const uint16_t* base, const uint16_t* atlas, int gw, int gh,
                      const uint8_t* adv, uint32_t posMs, uint32_t durMs) {
-  memcpy(out + PROG_Y0 * 320, base, (size_t)320 * PROG_H * 2);
-  const int bx0 = 12, bx1 = 308, by = 138;
+  memcpy(out + PROG_Y0 * SCR_W, base, (size_t)SCR_W * PROG_H * 2);
+  const int bx0 = PROG_X0, bx1 = PROG_X1, by = PROG_BY;
   float f = durMs ? (float)posMs / durMs : 0;
   if (f > 1) f = 1;
   int px = bx0 + (int)((bx1 - bx0) * f + 0.5f);
@@ -548,14 +556,14 @@ static void progDraw(uint16_t* out, const uint16_t* base, const uint16_t* atlas,
   for (int y = by - 2; y <= by + 2; y++)
     for (int x = bx0; x <= px; x++) {
       if ((y == by - 2 || y == by + 2) && (x == bx0 || x == px)) continue;
-      out[y * 320 + x] = C_ACC;
+      out[y * SCR_W + x] = C_ACC;
     }
   for (int y = by - 5; y <= by + 5; y++)
-    for (int x = px - 5; x <= px + 5 && x < 320; x++) {
+    for (int x = px - 5; x <= px + 5 && x < SCR_W; x++) {
       float dx = x - px, dy = y - by;
       float c = 6.0f - sqrtf(dx * dx + dy * dy);
       if (c <= 0) continue;
-      out[y * 320 + x] = c >= 1 ? C_WHITE : mix565(out[y * 320 + x], C_WHITE, (int)(c * 256));
+      out[y * SCR_W + x] = c >= 1 ? C_WHITE : mix565(out[y * SCR_W + x], C_WHITE, (int)(c * 256));
     }
   uint32_t s = posMs / 1000;
   char t[16];
@@ -567,7 +575,7 @@ static void progDraw(uint16_t* out, const uint16_t* base, const uint16_t* atlas,
     for (int y = 0; y < gh; y++)
       for (int x = 0; x < gw; x++) {
         uint16_t v = atlas[y * gw * 11 + g * gw + x];
-        if (v != C_BG) out[(by + 7 + y) * 320 + tx + x] = v;
+        if (v != C_BG) out[(by + 7 + y) * SCR_W + tx + x] = v;
       }
     tx += adv[g];
   }
@@ -746,7 +754,8 @@ static uint16_t vizMix(int r, int g, int b, int a) {
 
 static void vizRow(int x, int y, uint16_t c) {
   uint16_t* d = fb + (VIZ_Y + y) * SCR_W + x;
-  for (int i = 0; i < 5; i++) d[i] = c;
+  const int bw = SCR_W < SCR_H ? 4 : 5;
+  for (int i = 0; i < bw; i++) d[i] = c;
 }
 
 static void vizRender() {
@@ -754,7 +763,7 @@ static void vizRender() {
   uint16_t* s = fb + VIZ_Y * SCR_W;
   for (int i = 0; i < SCR_W * VIZ_H; i++) s[i] = bg;
   for (int b = 0; b < VIZ_N; b++) {
-    int x = 14 + b * 37 / 4;
+    int x = SCR_W < SCR_H ? 5 + b * 5 : 14 + b * 37 / 4;
     float h = 2 + vLvl[b] * 24;
     int full = (int)h;
     int a = 115 + (int)(140 * vLvl[b]);
@@ -814,7 +823,7 @@ const uint16_t OV_KEY = 0xF81F;
 const int OV_MAX_PX = 320 * 26;
 
 struct SkShape { uint8_t type, r; int16_t x, y, w, h; uint8_t ca[3], cb[3]; int16_t off; };
-const int SK_MAX = 12, SK_REC = 18;
+const int SK_MAX = 16, SK_REC = 18;
 SkShape skS[SK_MAX];
 int skN = 0, skY0 = 0, skY1 = 0;
 uint16_t skPeriod = 1200;
@@ -828,8 +837,9 @@ uint32_t progStart = 0, progDur = 0;
 int atlasW = 0, atlasH = 0;
 uint8_t atlasAdv[11];
 
-const int KB_TOP_H = 48, KB_SUG_Y = 48, KB_SUG_H = 21, KB_KEYS_Y = 69, KB_KEYS_H = 101;
-const int KB_ROWS = 4, KB_COLS = 10, KB_FUNC = 4, KB_SUG_ROW = 5, KB_SUG_MAX = 3;
+int KB_TOP_H = 48, KB_SUG_Y = 48, KB_SUG_H = 21, KB_KEYS_Y = 69, KB_KEYS_H = 101;
+int KB_ROWS = 4, KB_COLS = 10, KB_SUG_ROW = 5;
+const int KB_FUNC = 4, KB_SUG_MAX = 3;
 uint16_t *kTop = nullptr, *kSugA = nullptr, *kSugB = nullptr, *kA = nullptr, *kB = nullptr;
 bool kLoaded = false, kLocked = false, kDirty = false;
 int kR = 1, kC = 0, kSugN = 0;
@@ -837,14 +847,14 @@ uint32_t kLockT = 0;
 
 bool natInit() {
   nMtx = xSemaphoreCreateMutex();
-  kTop = (uint16_t*)allocBig((size_t)320 * KB_TOP_H * 2);
-  kSugA = (uint16_t*)allocBig((size_t)320 * KB_SUG_H * 2);
-  kSugB = (uint16_t*)allocBig((size_t)320 * KB_SUG_H * 2);
-  kA = (uint16_t*)allocBig((size_t)320 * KB_KEYS_H * 2);
-  kB = (uint16_t*)allocBig((size_t)320 * KB_KEYS_H * 2);
-  nA = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
-  nB = (uint16_t*)allocBig((size_t)320 * NAT_H_MAX * 2);
-  nHdr = (uint16_t*)allocBig((size_t)320 * NAT_HDR_H * 2);
+  kTop = (uint16_t*)allocBig((size_t)320 * 48 * 2);
+  kSugA = (uint16_t*)allocBig((size_t)170 * 72 * 2);
+  kSugB = (uint16_t*)allocBig((size_t)170 * 72 * 2);
+  kA = (uint16_t*)allocBig((size_t)320 * 101 * 2);
+  kB = (uint16_t*)allocBig((size_t)320 * 101 * 2);
+  nA = (uint16_t*)allocBig((size_t)320 * 720 * 2);
+  nB = (uint16_t*)allocBig((size_t)320 * 720 * 2);
+  nHdr = (uint16_t*)allocBig((size_t)320 * 31 * 2);
   progBase = (uint16_t*)allocBig((size_t)320 * PROG_H * 2);
   atlas = (uint16_t*)allocBig((size_t)8 * 11 * 16 * 2);
   nRx = allocBig(NAT_RX);
@@ -852,6 +862,29 @@ bool natInit() {
   skBase = (uint16_t*)allocBig((size_t)SCR_W * SCR_H * 2);
   animReady = ovBuf && skBase;
   return nMtx && nA && nB && nHdr && progBase && atlas && nRx && kTop && kSugA && kSugB && kA && kB;
+}
+
+static void setGeometry(uint8_t rot) {
+  const bool p = rot & 1;
+  SCR_W = p ? 170 : 320;
+  SCR_H = p ? 320 : 170;
+  NAT_HDR_H = p ? 49 : 31;
+  NAT_H_MAX = p ? 1280 : 720;
+  PROG_Y0 = p ? 253 : 133;
+  PROG_X0 = p ? 10 : 12;
+  PROG_X1 = p ? 160 : 308;
+  PROG_BY = p ? 258 : 138;
+  VIZ_Y = p ? 218 : 99;
+  KB_ROWS = p ? 5 : 4;
+  KB_COLS = p ? 8 : 10;
+  KB_SUG_ROW = KB_ROWS + 1;
+  KB_TOP_H = p ? 78 : 48;
+  KB_SUG_Y = p ? 78 : 48;
+  KB_SUG_H = p ? 72 : 21;
+  KB_KEYS_Y = p ? 150 : 69;
+  KB_KEYS_H = SCR_H - KB_KEYS_Y;
+  if (kR > KB_SUG_ROW) kR = 1;
+  kC = 0;
 }
 
 static NRect natNow() {
@@ -877,7 +910,12 @@ static void natGo(int i, bool snap) {
 static int kbWidth(int r) { return r == KB_SUG_ROW ? kSugN : (r == KB_ROWS ? KB_FUNC : KB_COLS); }
 
 static void kbCellRect(int r, int c, int& x, int& y, int& w, int& h) {
-  if (r < KB_ROWS) { x = c * 32; y = KB_KEYS_Y + r * 20; w = 32; h = 20; }
+  if (SCR_W < SCR_H) {
+    if (r < KB_ROWS) { x = 1 + c * 21; y = KB_KEYS_Y + 4 + r * 24; w = 21; h = 23; }
+    else if (r == KB_ROWS) { x = 4 + (c % 2) * 82; y = KB_KEYS_Y + 127 + (c / 2) * 21; w = 80; h = 20; }
+    else { x = 5; y = KB_SUG_Y + 1 + c * 23; w = 161; h = 23; }
+  }
+  else if (r < KB_ROWS) { x = c * 32; y = KB_KEYS_Y + r * 20; w = 32; h = 20; }
   else if (r == KB_ROWS) { x = c * 80; y = KB_KEYS_Y + 80; w = 80; h = 21; }
   else { x = 4 + c * 104; y = KB_SUG_Y; w = 104; h = KB_SUG_H; }
 }
@@ -934,7 +972,8 @@ void natKey(char c) {
   }
   int d = c == 'n' ? 1 : c == 'p' ? -1 : 0;
   if (nEdit) d = 0;
-  if (nOn && nm.grid && (c == 'N' || c == 'P')) d = c == 'N' ? 4 : -4;
+  const int cols = SCR_W < SCR_H ? 2 : 4;
+  if (nOn && nm.grid && (c == 'N' || c == 'P')) d = c == 'N' ? cols : -cols;
   if (!d) {
     nLocked = true;
   } else if (nOn && !nLocked && nm.count) {
@@ -978,18 +1017,18 @@ void natContent(const uint8_t* p, size_t len) {
     nm.barTrack = be16(p + 14);
     nm.barThumb = be16(p + 16);
     nm.maxScroll = be16(p + 18);
-    bool fit = nm.barX + nm.barW <= 320;
+    bool fit = nm.barX + nm.barW <= SCR_W;
     for (int i = 0; i < count; i++) {
       const uint8_t* q = p + HEAD + i * 10;
       NItem& it = nm.it[i];
       it = {be16(q), be16(q + 2), be16(q + 4), be16(q + 6), be16(q + 8)};
-      if (it.x + it.w > 320 || it.y + it.h > ch) fit = false;
+      if (it.x + it.w > SCR_W || it.y + it.h > ch) fit = false;
     }
     uint32_t la = ((uint32_t)be16(p + items) << 16) | be16(p + items + 2);
     size_t off = items + 4;
-    if (fit && la <= len - off && rleDecode(p + off, la, nA, (size_t)320 * ch) &&
-        rleDecode(p + off + la, len - off - la, nB, (size_t)320 * ch)) {
-      for (size_t i = 0; i < (size_t)320 * ch; i++) nB[i] ^= nA[i];
+    if (fit && la <= len - off && rleDecode(p + off, la, nA, (size_t)SCR_W * ch) &&
+        rleDecode(p + off + la, len - off - la, nB, (size_t)SCR_W * ch)) {
+      for (size_t i = 0; i < (size_t)SCR_W * ch; i++) nB[i] ^= nA[i];
       nLoaded = true;
     }
   }
@@ -1005,7 +1044,7 @@ void natState(const uint8_t* p, size_t len) {
   uint16_t raw = be16(p + 2);
   bool edit = (raw & 0x8000) != 0;
   int idx = raw & 0x7FFF;
-  if (nLoaded && idx < nm.count && rleDecode(p + 4, len - 4, nHdr, (size_t)320 * NAT_HDR_H)) {
+  if (nLoaded && idx < nm.count && rleDecode(p + 4, len - 4, nHdr, (size_t)SCR_W * NAT_HDR_H)) {
     nEdit = edit;
     kOn = false;
     bool fresh = !nOn || nNew;
@@ -1069,9 +1108,9 @@ void natPatch(const uint8_t* p, size_t len) {
   if (!h || la > len - 8) return;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   if (nLoaded && !nm.grid && y + h <= nm.contentH) {
-    size_t npx = (size_t)320 * h;
-    uint16_t* a = nA + (size_t)320 * y;
-    uint16_t* b = nB + (size_t)320 * y;
+    size_t npx = (size_t)SCR_W * h;
+    uint16_t* a = nA + (size_t)SCR_W * y;
+    uint16_t* b = nB + (size_t)SCR_W * y;
     if (rleDecode(p + 8, la, a, npx) && rleDecode(p + 8 + la, len - 8 - la, b, npx)) {
       for (size_t i = 0; i < npx; i++) b[i] ^= a[i];
       nDirty = true;
@@ -1087,7 +1126,7 @@ void ovSet(const uint8_t* p, size_t len) {
   bool on = false;
   if (p[0] == 1 && len > 9) {
     int x = be16(p + 1), y = be16(p + 3), w = be16(p + 5), h = be16(p + 7);
-    if (w > 0 && h > 0 && x + w <= 320 && y + h <= 170 && w * h <= OV_MAX_PX &&
+    if (w > 0 && h > 0 && x + w <= SCR_W && y + h <= SCR_H && w * h <= OV_MAX_PX &&
         rleDecode(p + 9, len - 9, ovBuf, (size_t)w * h)) {
       ovX = x; ovY = y; ovW = w; ovH = h;
       on = true;
@@ -1103,7 +1142,7 @@ void kbContent(const uint8_t* p, size_t len) {
   if (len < 7 || p[0] != KB_ROWS || p[1] != KB_COLS || p[2] != KB_FUNC) return;
   uint32_t la = be32(p + 3);
   if (la > len - 7) return;
-  size_t npx = (size_t)320 * KB_KEYS_H;
+  size_t npx = (size_t)SCR_W * KB_KEYS_H;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   bool ok = rleDecode(p + 7, la, kA, npx) && rleDecode(p + 7 + la, len - 7 - la, kB, npx);
   if (ok) for (size_t i = 0; i < npx; i++) kB[i] ^= kA[i];
@@ -1117,7 +1156,7 @@ void kbSug(const uint8_t* p, size_t len) {
   int n = p[0];
   uint32_t la = be32(p + 1);
   if (n > KB_SUG_MAX || la > len - 5) return;
-  size_t npx = (size_t)320 * KB_SUG_H;
+  size_t npx = (size_t)SCR_W * KB_SUG_H;
   xSemaphoreTake(nMtx, portMAX_DELAY);
   bool ok = rleDecode(p + 5, la, kSugA, npx) && rleDecode(p + 5 + la, len - 5 - la, kSugB, npx);
   if (ok) {
@@ -1142,7 +1181,7 @@ void kbState(const uint8_t* p, size_t len) {
   int maxC = r == KB_SUG_ROW ? KB_SUG_MAX : (r == KB_ROWS ? KB_FUNC : KB_COLS);
   if (c >= maxC) return;
   xSemaphoreTake(nMtx, portMAX_DELAY);
-  if (kLoaded && rleDecode(p + 8, lt, kTop, (size_t)320 * KB_TOP_H)) {
+  if (kLoaded && rleDecode(p + 8, lt, kTop, (size_t)SCR_W * KB_TOP_H)) {
     bool fresh = !kOn;
     bool current = ack == nSent || millis() - nLastKey > 600;
     if (current) kLocked = false;
@@ -1167,16 +1206,16 @@ void kbState(const uint8_t* p, size_t len) {
 }
 
 static void kbCompose() {
-  memcpy(fb, kTop, (size_t)320 * KB_TOP_H * 2);
-  memcpy(fb + 320 * KB_SUG_Y, kSugA, (size_t)320 * KB_SUG_H * 2);
-  memcpy(fb + 320 * KB_KEYS_Y, kA, (size_t)320 * KB_KEYS_H * 2);
+  memcpy(fb, kTop, (size_t)SCR_W * KB_TOP_H * 2);
+  memcpy(fb + SCR_W * KB_SUG_Y, kSugA, (size_t)SCR_W * KB_SUG_H * 2);
+  memcpy(fb + SCR_W * KB_KEYS_Y, kA, (size_t)SCR_W * KB_KEYS_H * 2);
   int x, y, w, h;
   kbCellRect(kR, kC, x, y, w, h);
   if (kR == KB_SUG_ROW) {
     if (kC < kSugN)
-      for (int j = 0; j < h; j++) memcpy(fb + (y + j) * 320 + x, kSugB + j * 320 + x, (size_t)w * 2);
+      for (int j = 0; j < h; j++) memcpy(fb + (y + j) * SCR_W + x, kSugB + (y - KB_SUG_Y + j) * SCR_W + x, (size_t)w * 2);
   } else {
-    for (int j = 0; j < h; j++) memcpy(fb + (y + j) * 320 + x, kB + (y - KB_KEYS_Y + j) * 320 + x, (size_t)w * 2);
+    for (int j = 0; j < h; j++) memcpy(fb + (y + j) * SCR_W + x, kB + (y - KB_KEYS_Y + j) * SCR_W + x, (size_t)w * 2);
   }
 }
 
@@ -1199,7 +1238,7 @@ static void kbFrame() {
 static void ovBlit(uint16_t* out) {
   if (!ovOn || !ovBuf) return;
   for (int j = 0; j < ovH; j++) {
-    uint16_t* d = out + (ovY + j) * 320 + ovX;
+    uint16_t* d = out + (ovY + j) * SCR_W + ovX;
     const uint16_t* s = ovBuf + j * ovW;
     for (int i = 0; i < ovW; i++)
       if (s[i] != OV_KEY) d[i] = s[i];
@@ -1238,7 +1277,7 @@ static void progFrame(bool force) {
   if (!progOn || !atlasW || !progDur) return;
   uint32_t ms = progPos();
   uint32_t sec = ms / 1000;
-  int px = (int)((uint64_t)ms * 296 / progDur);
+  int px = (int)((uint64_t)ms * (PROG_X1 - PROG_X0) / progDur);
   if (!force && sec == lastSec && px == lastPx) return;
   lastSec = sec;
   lastPx = px;
@@ -1418,6 +1457,35 @@ void drawStatus(char* text) {
   tft.endWrite();
 }
 
+static void applyRotation(uint8_t rot) {
+  setGeometry(rot);
+  tft.setRotation((baseRot + rot) & 3);
+  tft.fillScreen(TFT_BLACK);
+  if (nMtx) {
+    xSemaphoreTake(nMtx, portMAX_DELAY);
+    nOn = false;
+    kOn = false;
+    ovOn = false;
+    nLoaded = false;
+    kLoaded = false;
+    nDirty = false;
+    kDirty = false;
+    nNew = true;
+    xSemaphoreGive(nMtx);
+  }
+  xSemaphoreTake(layerMtx, portMAX_DELAY);
+  layers[0].on = false;
+  layers[1].on = false;
+  xSemaphoreGive(layerMtx);
+  portENTER_CRITICAL(&mux);
+  uiReady = -1;
+  videoMode = false;
+  portEXIT_CRITICAL(&mux);
+  progOn = false;
+  vizOn = false;
+  skOn = false;
+}
+
 void displayTask(void*) {
   char local[128];
   int curBr = 200, tgtBr = 200;
@@ -1442,6 +1510,12 @@ void displayTask(void*) {
         tft.setBrightness(curBr);
         ramping = curBr != tgtBr;
       }
+    }
+
+    uint8_t want = rotWant;
+    if (want != rotNow) {
+      applyRotation(want);
+      rotNow = want;
     }
 
     bool dirty = false;
@@ -1986,6 +2060,16 @@ void loadConfig() {
   if (serverManual && serverIp.length() == 0) serverManual = false;
 }
 
+void setRot(uint8_t rot) {
+  if (rot == rotWant) return;
+  rotWant = rot;
+  prefs.begin("tdisp", false);
+  prefs.putUChar("rot", rot);
+  prefs.end();
+  wakeDisplay();
+  while (dispTask && rotNow != rot) vTaskDelay(pdMS_TO_TICKS(2));
+}
+
 void saveServerIp() {
   prefs.begin("tdisp", false);
   prefs.putString("sip", serverIp);
@@ -2083,6 +2167,7 @@ void wifiBringUp() {
   wm.setConfigPortalTimeout(180);
   wm.setBreakAfterConfig(true);
   wm.setClass("invert");
+  wm.setCustomHeadElement("<style>h1,h3{text-align:center}</style>");
   wm.setAPCallback(apCallback);
   wm.addParameter(&pIp);
   wm.setSaveParamsCallback(applyServerParam);
@@ -2562,7 +2647,7 @@ void netTask(void*) {
         WiFi.reconnect();
       }
       vTaskDelay(pdMS_TO_TICKS(200));
-      if (millis() - downSince > 60000) {
+      if (millis() - downSince > PORTAL_AFTER_MS) {
         openPortalRuntime();
         downSince = millis();
       }
@@ -2677,6 +2762,13 @@ void netTask(void*) {
         nOnOff();
         portEXIT_CRITICAL(&mux);
         wakeDisplay();
+        continue;
+      }
+
+      if (type == 'o') {
+        uint8_t v;
+        if (len != 1 || !readN(&v, 1, 3000)) break;
+        setRot(v & 3);
         continue;
       }
 
@@ -2967,6 +3059,14 @@ void setup() {
   tft.init();
   tft.setRotation(0);
   if (tft.width() < tft.height()) tft.setRotation(1);
+  baseRot = tft.getRotation();
+  prefs.begin("tdisp", true);
+  const uint8_t savedRot = prefs.getUChar("rot", prefs.getBool("flip", false) ? 2 : 0) & 3;
+  rotWant = savedRot;
+  rotNow = savedRot;
+  prefs.end();
+  setGeometry(rotNow);
+  tft.setRotation((baseRot + rotNow) & 3);
   tft.setBrightness(200);
   tft.fillScreen(TFT_BLACK);
 
@@ -2983,8 +3083,8 @@ void setup() {
   if (!rxRb) ramOk = false;
   fb = (uint16_t*)allocBig((size_t)SCR_W * SCR_H * 2);
   lbuf = allocBig(LBUF_SZ);
-  layers[0].cap = (size_t)SCR_W * 48;
-  layers[1].cap = (size_t)SCR_W * 32;
+  layers[0].cap = (size_t)170 * 200;
+  layers[1].cap = (size_t)320 * 32;
   for (int i = 0; i < 2; i++) {
     layers[i].buf = allocFast(layers[i].cap * 2);
     layers[i].on = false;
